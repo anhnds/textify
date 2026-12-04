@@ -1,3 +1,31 @@
+# Dependencies
 node_modules/
+
+# OS / editor
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Test output (Playwright screenshots, reports)
 *.png
+test-results/
+playwright-report/
+
+# Extension packaging — never commit the signing key
+*.zip
+*.crx
+*.pem
+
+# Logs
+*.log
+npm-debug.log*
+
+# Secrets / local env
+.env
+.env.*
+
+# Claude Code: keep shared settings.json, ignore personal overrides
+.claude/settings.local.json
