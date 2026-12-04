@@ -1,0 +1,163 @@
+[
+ {
+  "name": "vnexpress",
+  "url": "https://vnexpress.net/",
+  "follow": true
+ },
+ {
+  "name": "tuoitre",
+  "url": "https://tuoitre.vn/",
+  "follow": true
+ },
+ {
+  "name": "dantri",
+  "url": "https://dantri.com.vn/",
+  "follow": true
+ },
+ {
+  "name": "thanhnien",
+  "url": "https://thanhnien.vn/",
+  "follow": true
+ },
+ {
+  "name": "vietnamnet",
+  "url": "https://vietnamnet.vn/",
+  "follow": true
+ },
+ {
+  "name": "genk",
+  "url": "https://genk.vn/",
+  "follow": true
+ },
+ {
+  "name": "znews",
+  "url": "https://znews.vn/",
+  "follow": true
+ },
+ {
+  "name": "guardian",
+  "url": "https://www.theguardian.com/international",
+  "follow": true
+ },
+ {
+  "name": "apnews",
+  "url": "https://apnews.com/",
+  "follow": true
+ },
+ {
+  "name": "theverge",
+  "url": "https://www.theverge.com/",
+  "follow": true
+ },
+ {
+  "name": "arstechnica",
+  "url": "https://arstechnica.com/",
+  "follow": true
+ },
+ {
+  "name": "wp-news",
+  "url": "https://wordpress.org/news/",
+  "follow": true
+ },
+ {
+  "name": "css-tricks",
+  "url": "https://css-tricks.com/",
+  "follow": true
+ },
+ {
+  "name": "smashing",
+  "url": "https://www.smashingmagazine.com/articles/",
+  "follow": true
+ },
+ {
+  "name": "devto",
+  "url": "https://dev.to/",
+  "follow": true
+ },
+ {
+  "name": "viblo",
+  "url": "https://viblo.asia/",
+  "follow": true
+ },
+ {
+  "name": "mdn",
+  "url": "https://developer.mozilla.org/en-US/docs/Web/HTML/Element/main"
+ },
+ {
+  "name": "python-docs",
+  "url": "https://docs.python.org/3/library/asyncio.html"
+ },
+ {
+  "name": "react-dev",
+  "url": "https://react.dev/learn"
+ },
+ {
+  "name": "wikipedia-en",
+  "url": "https://en.wikipedia.org/wiki/Web_scraping"
+ },
+ {
+  "name": "wikipedia-vi",
+  "url": "https://vi.wikipedia.org/wiki/H%C3%A0_N%E1%BB%99i"
+ },
+ {
+  "name": "stackoverflow",
+  "url": "https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster-than-processing-an-unsorted-array"
+ },
+ {
+  "name": "hn",
+  "url": "https://news.ycombinator.com/"
+ },
+ {
+  "name": "reddit",
+  "url": "https://www.reddit.com/r/programming/"
+ },
+ {
+  "name": "voz",
+  "url": "https://voz.vn/",
+  "follow": true
+ },
+ {
+  "name": "github",
+  "url": "https://github.com/microsoft/playwright"
+ },
+ {
+  "name": "allrecipes",
+  "url": "https://www.allrecipes.com/recipe/10813/best-chocolate-chip-cookies/"
+ },
+ {
+  "name": "tiki",
+  "url": "https://tiki.vn/"
+ },
+ {
+  "name": "ikea",
+  "url": "https://www.ikea.com/us/en/p/billy-bookcase-white-00263850/"
+ },
+ {
+  "name": "youtube",
+  "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+ },
+ {
+  "name": "cnn",
+  "url": "https://edition.cnn.com/",
+  "follow": true
+ },
+ {
+  "name": "yoast-blog",
+  "url": "https://yoast.com/seo-blog/",
+  "follow": true
+ },
+ {
+  "name": "kenh14",
+  "url": "https://kenh14.vn/",
+  "follow": true
+ },
+ {
+  "name": "cafef",
+  "url": "https://cafef.vn/",
+  "follow": true
+ },
+ {
+  "name": "yoast-page2",
+  "url": "https://yoast.com/seo-blog/page/2/"
+ }
+]
