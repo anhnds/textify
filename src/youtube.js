@@ -1,0 +1,1103 @@
+/* Textify — lớp phủ YouTube.
+ * Lớp phủ che trang YouTube, hai kiểu trang:
+ *  - Chi tiết (/watch): bên trái playlist (click để chuyển video), bên phải panel bản chép
+ *    lời — bật/tắt bằng nút trên header (lưu sessionStorage theo tab, mặc định tắt; tắt thì
+ *    không lấy bản chép lời). Nút Copy nằm trong panel, chỉ hiện khi video có nút
+ *    "Hiện bản chép lời". Không tự copy vào clipboard.
+ *  - Danh sách (mọi trang khác: trang chủ, kết quả tìm kiếm, kênh, playlist...): danh sách
+ *    video dạng chữ, click để mở; cuộn xuống tự tải thêm.
+ * Cả hai: thanh search YouTube ở đáy; đầu trang kiểu readmode, [t] giao diện mở bảng
+ * theme / font / cỡ chữ (src/look.js — phải nạp trước file này).
+ *
+ * API: YouTubeView.open({ settings, onClose(reason), onSettings(settings) }) / close() / isOpen()
+ *   settings: cài đặt giao diện (content.js đọc chrome.storage.local, lưu lại qua onSettings)
+ *   reason: 'user' (Esc / [esc] thoát) | 'api'
+ */
+(() => {
+  'use strict';
+
+  if (globalThis.YouTubeView) return;
+
+  /* ===== toolkit subset ===== */
+
+  const $ = (selector, root = document) =>
+    root.querySelector(selector);
+
+  const $$ = (selector, root = document) =>
+    [...root.querySelectorAll(selector)];
+
+  const isDisabled = element =>
+    !element ||
+    element.disabled ||
+    element.getAttribute('aria-disabled') === 'true';
+
+  const click = element => {
+    if (!element || isDisabled(element)) return false;
+    element.click();
+    return true;
+  };
+
+  // Không bao giờ reject: trả kết quả nghiệp vụ để nơi gọi tự hiện thông báo,
+  // không đẩy lỗi ra console.
+  //   { ok: true, value } | { ok: false, reason: 'timeout' | 'aborted' | 'error', message? }
+  const waitUntil = (predicate, { timeout = 10000, signal } = {}) =>
+    new Promise(resolve => {
+      const start = performance.now();
+      const tick = now => {
+        if (signal?.aborted) return resolve({ ok: false, reason: 'aborted' });
+        let value;
+        try {
+          value = predicate();
+        } catch (error) {
+          return resolve({ ok: false, reason: 'error', message: String(error?.message || error) });
+        }
+        if (value) return resolve({ ok: true, value });
+        if (now - start >= timeout) return resolve({ ok: false, reason: 'timeout' });
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+
+  const copyText = async text => {
+    try {
+      await navigator.clipboard.writeText(String(text));
+      return true;
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = String(text);
+      textarea.style.cssText = 'position:fixed;left:-9999px;top:0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const success = document.execCommand('copy');
+      textarea.remove();
+      return success;
+    }
+  };
+
+  const createElement = (
+    tag,
+    { attributes = {}, styles = {}, text = '', parent = document.body } = {}
+  ) => {
+    const element = document.createElement(tag);
+    Object.entries(attributes).forEach(([key, value]) => element.setAttribute(key, value));
+    Object.assign(element.style, styles);
+    if (text) element.textContent = text;
+    parent.appendChild(element);
+    return element;
+  };
+
+  /* ===== config ===== */
+
+  const COVER_ID = '__bm_cover';
+  const TRANSCRIPT_SECTION = 'ytd-video-description-transcript-section-renderer';
+  const BUTTON_SELECTOR = '#button-container #primary-button button';
+  const TRANSCRIPT_LABEL = /transcript|chép lời/i;
+  const PANEL_SELECTORS = [
+    'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-searchable-transcript"] #content',
+    '#panels > ytd-engagement-panel-section-list-renderer:nth-child(5) #content',
+  ];
+  const PLAYLIST = 'ytd-playlist-panel-renderer#playlist';
+  const PLAYLIST_ITEM = 'ytd-playlist-panel-video-renderer';
+
+  // Trang danh sách: các kiểu ô video / playlist / kênh của YouTube (cũ + mới)
+  const FEED_ITEM = [
+    'ytd-rich-item-renderer',
+    'ytd-video-renderer',
+    'ytd-grid-video-renderer',
+    'ytd-compact-video-renderer',
+    'ytd-playlist-video-renderer',
+    'ytd-playlist-renderer',
+    'ytd-radio-renderer',
+    'ytd-channel-renderer',
+    'ytd-reel-item-renderer',
+    'yt-lockup-view-model',
+    'ytm-shorts-lockup-view-model',
+  ].join(',');
+  const FEED_LINK = /^\/(watch\?|shorts\/|playlist\?|@|channel\/)/;
+  const FEED_MORE = 'ytd-continuation-item-renderer';
+
+  // Miniplayer: rời /watch (về trang chủ...) mà video vẫn phát trong khung nhỏ của YouTube.
+  // Selector theo DOM thật (miniplayer.html): đừng thêm selector theo aria-label — trình phát có
+  // nhiều nút "Mở rộng" / "Đóng" khác (vd. ytp-expand-right-bottom-section-button).
+  const MINI = {
+    root: 'ytd-miniplayer',
+    visible: 'ytdMiniplayerComponentVisible',
+    title: ['ytd-miniplayer .ytdMiniplayerInfoBarTitle'],
+    subtitle: ['ytd-miniplayer .ytdMiniplayerInfoBarSubtitle'],   // tên playlist (không có tên kênh)
+    expand: 'ytd-miniplayer .ytp-miniplayer-expand-watch-page-button',
+    close: 'ytd-miniplayer .ytp-miniplayer-close-button',
+    prev: 'ytd-miniplayer .ytp-miniplayer-controls .ytp-prev-button',
+    next: 'ytd-miniplayer .ytp-miniplayer-controls .ytp-next-button',
+    player: '#movie_player video, video.html5-main-video',
+  };
+  const MINI_POLL = 500;
+
+  const PAGE_TIMEOUT = 10000;   // chờ YouTube dựng xong trang video (lần tải đầu có thể chậm)
+  const BUTTON_TIMEOUT = 6000;  // chờ nút "Hiện bản chép lời" xuất hiện
+  const PANEL_TIMEOUT = 10000;  // chờ panel bản chép lời có nội dung
+  const STABLE_MS = 400;        // nội dung đứng yên bao lâu thì coi là tải xong
+  const FEED_DEBOUNCE = 300;    // gom các lần YouTube thêm ô video rồi mới vẽ lại danh sách
+
+  /* ===== giao diện: theme / font / cỡ chữ ở src/look.js (Look) ===== */
+
+  // Panel bản chép lời bật/tắt: theo tab (sessionStorage), mặc định tắt
+  const TRANSCRIPT_KEY = 'textify.transcript';
+
+  const loadTranscriptFlag = () => {
+    try {
+      return sessionStorage.getItem(TRANSCRIPT_KEY) === '1';
+    } catch {
+      return false;
+    }
+  };
+
+  const saveTranscriptFlag = on => {
+    try {
+      sessionStorage.setItem(TRANSCRIPT_KEY, on ? '1' : '0');
+    } catch {}
+  };
+
+  const C = '#' + COVER_ID;
+  const CSS = [
+    C + '{position:fixed;inset:0;z-index:2147483647;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:var(--size);line-height:1.5;display:flex;flex-direction:column}',
+    C + ' *{box-sizing:border-box;font-family:inherit}',
+    C + ' [hidden]{display:none !important}',
+    C + ' button{padding:6px 12px;font-size:13px;cursor:pointer;background:var(--surface);color:var(--fg);border:1px solid var(--border);border-radius:4px;line-height:1.3}',
+    C + ' button:hover:not(:disabled){border-color:var(--muted)}',
+    C + ' button:disabled{opacity:.5;cursor:default}',
+    C + ' button.is-icon{padding:6px 9px}',
+    C + ' a{color:inherit;text-decoration:none}',
+    // đầu trang
+    // đầu trang: giống thanh của readmode ($ read ... [t] giao diện [esc] thoát)
+    C + ' .sc-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 16px;border-bottom:1px solid var(--border);position:relative;color:var(--muted);font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}',
+    C + ' .sc-prompt{color:var(--accent);font-weight:bold}',
+    C + ' .sc-title{flex:1;min-width:0;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    C + ' .sc-head > button{all:unset;cursor:pointer;color:var(--fg);padding:2px 8px;border:1px solid var(--border);border-radius:4px;font:inherit}',
+    C + ' .sc-head > button:hover{border-color:var(--muted)}',
+    // thân
+    C + ' .sc-body{flex:1;display:flex;min-height:0}',
+    C + ' .sc-detail{flex:1;display:flex;min-width:0}',
+    C + ' .sc-list{width:360px;flex:none;overflow:auto;border-right:1px solid var(--border);padding:8px 0}',
+    C + ' .sc-list-head{padding:4px 12px 8px;color:var(--muted);font-size:.86em}',
+    C + ' .sc-item{display:flex;gap:8px;padding:6px 12px;color:var(--fg);opacity:.8;font-size:.93em;line-height:1.4}',
+    C + ' .sc-item:hover{background:var(--surface);opacity:1}',
+    C + ' .sc-item.is-current{background:color-mix(in srgb,var(--accent) 22%,var(--bg));opacity:1}',
+    C + ' .sc-idx{width:26px;flex:none;text-align:right;color:var(--muted)}',
+    C + ' .sc-name{flex:1;min-width:0}',
+    C + ' .sc-dur{flex:none;color:var(--muted)}',
+    C + ' .sc-detail.no-transcript .sc-list{flex:1;width:auto;border-right:0}',
+    C + ' .sc-transcript{flex:1;min-width:0;display:flex;flex-direction:column}',
+    C + ' .sc-tbar{display:flex;align-items:center;gap:8px;padding:8px 16px 8px 24px;border-bottom:1px solid var(--border);color:var(--muted);font-size:.86em}',
+    C + ' .sc-tbar span{flex:1}',
+    C + ' .sc-output{flex:1;min-width:0;overflow:auto;padding:16px 24px;white-space:pre-wrap;user-select:text}',
+    C + ' .sc-hint{display:none;flex:1;padding:16px 24px;color:var(--muted)}',
+    C + ' .sc-list[hidden] ~ .sc-transcript[hidden] ~ .sc-hint{display:block}',
+    C + ' .sc-head button.is-active{border-color:var(--accent);color:var(--accent)}',
+    C + ' .is-status{color:var(--muted)}',
+    // trang danh sách
+    C + ' .sc-feed{flex:1;overflow:auto;padding:12px 0 24px}',
+    C + ' .sc-feed-inner{max-width:960px;margin:0 auto;padding:0 16px}',
+    C + ' .sc-feed-head{color:var(--muted);font-size:.86em;padding:4px 12px 10px}',
+    C + ' .sc-row{display:flex;gap:12px;padding:8px 12px;border-radius:4px}',
+    C + ' .sc-row:hover,' + C + ' .sc-row:focus{background:var(--surface);outline:none}',
+    C + ' .sc-row-main{flex:1;min-width:0}',
+    C + ' .sc-row-title{color:var(--fg)}',
+    C + ' .sc-row:hover .sc-row-title{color:var(--accent)}',
+    C + ' .sc-row-meta{color:var(--muted);font-size:.86em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    C + ' .sc-kind{color:var(--accent);margin-right:6px}',
+    C + ' .sc-more{display:block;margin:12px auto 0}',
+    C + ' .sc-feed-status{padding:12px;color:var(--muted)}',
+    // thanh search ở đáy
+    C + ' .sc-mini{display:flex;align-items:center;gap:10px;padding:8px 16px;border-top:1px solid var(--border);background:var(--surface);position:relative}',
+    C + ' .sc-mini-info{flex:1;min-width:0;cursor:pointer}',
+    C + ' .sc-mini-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    C + ' .sc-mini-info:hover .sc-mini-title{color:var(--accent)}',
+    C + ' .sc-mini-meta{color:var(--muted);font-size:.86em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    C + ' .sc-mini-bar{position:absolute;left:0;top:-1px;height:2px;background:var(--accent);width:0}',
+    C + ' .sc-foot{display:flex;gap:8px;padding:10px 16px;border-top:1px solid var(--border)}',
+    C + ' .sc-search{flex:1;min-width:0;padding:7px 12px;font-size:.93em;background:var(--surface);color:var(--fg);border:1px solid var(--border);border-radius:4px;outline:none}',
+    C + ' .sc-search:focus{border-color:var(--accent)}',
+    C + ' .sc-search::placeholder{color:var(--muted)}',
+  ].join('\n') + '\n' + Look.css(C);   // bảng giao diện
+
+  /* ===== đọc trang YouTube ===== */
+
+  const clean = value => (value || '').replace(/\s+/g, ' ').trim();
+
+  const isWatchPage = () => location.pathname === '/watch';
+
+  const videoIdOf = href => {
+    try {
+      return new URL(href, location.origin).searchParams.get('v');
+    } catch {
+      return null;
+    }
+  };
+
+  const currentVideoId = () => videoIdOf(location.href);
+
+  // URL có ?list= -> trang có playlist (biết trước khi YouTube vẽ panel playlist)
+  const hasPlaylistParam = () => new URL(location.href).searchParams.has('list');
+
+  const pageVideoId = () => $('ytd-watch-flexy')?.getAttribute('video-id');
+
+  const videoTitle = () =>
+    clean($('ytd-watch-metadata h1')?.textContent) ||
+    document.title.replace(/ - YouTube$/, '');
+
+  const labelOf = element =>
+    clean((element.textContent || '') + ' ' + (element.getAttribute('aria-label') || ''));
+
+  // Nút "Hiện bản chép lời": video không có bản chép lời thì không có nút này
+  const findTranscriptButton = () => {
+    const inSection = $$(TRANSCRIPT_SECTION)
+      .filter(section => !section.hidden)
+      .map(section => $('button', section))
+      .find(button => button && !isDisabled(button));
+
+    if (inSection) return inSection;
+
+    return $$(BUTTON_SELECTOR)
+      .find(button => !isDisabled(button) && TRANSCRIPT_LABEL.test(labelOf(button))) || null;
+  };
+
+  // { found: có phần tử panel không, text }
+  const readPanel = () => {
+    let found = false;
+    for (const selector of PANEL_SELECTORS) {
+      const element = $(selector);
+      if (!element) continue;
+      found = true;
+      const text = (element.innerText ?? element.textContent ?? '').trim();
+      if (text) return { found, text };
+    }
+    return { found, text: '' };
+  };
+
+  // Trạng thái cuối cùng của panel khi hết giờ -> thông báo chính xác cho người dùng
+  const PANEL_STATE_MESSAGE = {
+    'no-panel': 'Đã bấm "Hiện bản chép lời" nhưng không thấy panel bản chép lời trên trang (selector không khớp).',
+    empty: 'Panel bản chép lời đã mở nhưng vẫn trống — YouTube chưa tải xong nội dung.',
+    stale: 'Panel vẫn đang hiện bản chép lời của video trước — YouTube chưa cập nhật cho video này.',
+    changing: 'Bản chép lời vẫn đang tải dần, chưa ổn định.',
+  };
+
+  // Chờ panel có nội dung mới (khác bản của video trước) và đứng yên STABLE_MS.
+  // Trả { ok, value } hoặc { ok: false, reason, state } (state: khoá của PANEL_STATE_MESSAGE)
+  const waitTranscript = async (stale, signal) => {
+    let last = '';
+    let since = 0;
+    let state = 'no-panel';
+
+    const outcome = await waitUntil(() => {
+      const { found, text } = readPanel();
+      if (!found) { state = 'no-panel'; last = ''; return false; }
+      if (!text) { state = 'empty'; last = ''; return false; }
+      if (text === stale) { state = 'stale'; last = ''; return false; }
+
+      const now = performance.now();
+      if (text !== last) {
+        state = 'changing';
+        last = text;
+        since = now;
+        return false;
+      }
+      return now - since >= STABLE_MS ? text : false;
+    }, { timeout: PANEL_TIMEOUT, signal });
+
+    return outcome.ok ? outcome : { ...outcome, state };
+  };
+
+  const readPlaylist = () => {
+    const panel = $$(PLAYLIST).find(element => $(PLAYLIST_ITEM, element));
+    if (!panel) return null;
+
+    const seen = new Set();
+    const items = $$(PLAYLIST_ITEM, panel)
+      .map(item => {
+        const link = $('a#wc-endpoint', item);
+        const href = link?.getAttribute('href');
+        if (!href || seen.has(href)) return null;
+        seen.add(href);
+
+        const titleEl = $('#video-title', item);
+        const url = new URL(href, location.origin);
+
+        return {
+          link,
+          href: url.href,
+          videoId: url.searchParams.get('v'),
+          index: url.searchParams.get('index') || clean($('#index', item)?.textContent),
+          title: clean(titleEl?.getAttribute('title') || titleEl?.textContent),
+          duration: clean($('.ytBadgeShapeText', item)?.textContent),
+        };
+      })
+      .filter(Boolean);
+
+    const name = clean($('.title', panel)?.textContent || $('h3', panel)?.textContent);
+
+    return items.length ? { name, items } : null;
+  };
+
+  /* ===== đọc trang danh sách (mọi trang không phải /watch) ===== */
+
+  // YouTube giữ trang cũ trong ytd-page-manager nhưng ẩn đi ([hidden]): chỉ lấy phần đang hiện
+  const isLive = element => !element.closest('[hidden]');
+
+  const textOf = (root, selectors) => {
+    for (const selector of selectors) {
+      for (const element of $$(selector, root)) {
+        const text = clean(element.getAttribute('title') || element.textContent);
+        if (text) return text;
+      }
+    }
+    return '';
+  };
+
+  const kindOf = path =>
+    path.startsWith('/shorts/') ? 'Shorts'
+      : path.startsWith('/playlist') ? 'Playlist'
+        : path.startsWith('/@') || path.startsWith('/channel/') ? 'Kênh'
+          : '';
+
+  const DURATION = /^(\d+:)?\d+:\d\d$|^(LIVE|TRỰC TIẾP|SHORTS)$/i;
+
+  const readFeedItem = item => {
+    const titleEl = $('#video-title, a#video-title-link, h3, [class*="metadata"] [class*="title"], #title, #channel-title', item);
+    const link =
+      titleEl?.closest('a[href]') ||
+      $('a#video-title, a#video-title-link, a#main-link, a[href*="/watch?"], a[href^="/shorts/"], a[href^="/playlist?"], a[href^="/@"]', item);
+    const href = link?.getAttribute('href');
+    if (!href || !FEED_LINK.test(href)) return null;
+
+    const title = clean(titleEl?.getAttribute('title') || titleEl?.textContent) || clean(link.getAttribute('title'));
+    if (!title) return null;
+
+    const url = new URL(href, location.origin);
+
+    const channel = textOf(item, ['ytd-channel-name #text', '#channel-name #text', '[class*="metadata"] a[href^="/@"]']);
+
+    const meta = [];
+    $$('#metadata-line span, .inline-metadata-item, [class*="metadata-row"] > span, [class*="metadata-text"], #video-count-text, #subscribers', item)
+      .forEach(element => {
+        const text = clean(element.textContent);
+        if (text && /[\p{L}\p{N}]/u.test(text) && text !== title && text !== channel && !meta.includes(text) && !meta.some(m => m.includes(text))) meta.push(text);
+      });
+
+    const duration = $$('[class*="BadgeShapeText"], [class*="badge-shape"] [class*="text"], #time-status #text, ytd-thumbnail-overlay-time-status-renderer', item)
+      .map(element => clean(element.textContent))
+      .find(text => DURATION.test(text)) || '';
+
+    return {
+      link,
+      href: url.href,
+      path: url.pathname,
+      videoId: url.searchParams.get('v') || (url.pathname.match(/^\/shorts\/([^/?]+)/) || [])[1] || null,
+      kind: kindOf(url.pathname),
+      title,
+      meta: [channel, ...meta].filter(Boolean).slice(0, 4).join(' · '),
+      duration,
+    };
+  };
+
+  const readFeed = () => {
+    const seen = new Set();
+    const items = [];
+    for (const element of $$(FEED_ITEM)) {
+      if (!isLive(element)) continue;
+      const item = readFeedItem(element);
+      if (!item || seen.has(item.href)) continue;
+      seen.add(item.href);
+      items.push(item);
+    }
+    return items;
+  };
+
+  const pageTitle = () => {
+    const title = document.title.replace(/^\(\d+\)\s*/, '').replace(/ - YouTube$/, '');
+    return title && title !== 'YouTube' ? title : 'YouTube — Trang chủ';
+  };
+
+  const searchQuery = () => new URL(location.href).searchParams.get('search_query') || '';
+
+  // YouTube tải thêm khi ô "continuation" lọt vào khung nhìn: cuộn trang gốc (đang ẩn) tới đó
+  const loadMoreFeed = () => {
+    const more = $$(FEED_MORE).find(isLive);
+    if (!more) return false;
+    more.scrollIntoView({ block: 'end' });
+    return true;
+  };
+
+  /* ===== UI ===== */
+
+  let ui = null;
+  let options = {};
+  let settings = Look.normalize();
+  let controller = null;
+  let result = '';
+  let lastResult = '';
+  let loadedVideoId = null;
+  let transcriptOn = loadTranscriptFlag();
+  let pageReadyFor = null;    // video đã dựng xong trang (playlist, tiêu đề)
+  let transcriptFor = null;   // video đã (đang) lấy bản chép lời
+
+  const button = (parent, text, attributes = {}) =>
+    createElement('button', { parent, text, attributes: { type: 'button', ...attributes } });
+
+  const buildUI = () => {
+    $('#' + COVER_ID)?.remove();
+
+    // gắn vào <html> (không phải <body>): extension che trang bằng body{opacity:0}
+    const cover = createElement('div', { parent: document.documentElement, attributes: { id: COVER_ID } });
+    createElement('style', { parent: cover, text: CSS });
+
+    const head = createElement('div', { parent: cover, attributes: { class: 'sc-head' } });
+    createElement('span', { parent: head, attributes: { class: 'sc-prompt' }, text: '$ ytb' });
+    const backBtn = button(head, '← lùi', { title: 'Quay lại trang trước' });
+    const homeBtn = button(head, '⌂ trang chủ', { title: 'Trang chủ YouTube' });
+    const title = createElement('div', { parent: head, attributes: { class: 'sc-title' } });
+    const transcriptBtn = button(head, '[c] chép lời', { title: 'Hiện / ẩn panel bản chép lời', hidden: '' });
+    const settingsBtn = button(head, '[t] giao diện', { title: 'Theme, font, cỡ chữ' });
+    const closeBtn = button(head, '[esc] thoát');
+    const look = Look.panel({ parent: head, get: () => settings, onChange: patch => updateSettings(patch) });
+
+    const body = createElement('div', { parent: cover, attributes: { class: 'sc-body' } });
+
+    // trang chi tiết (/watch): playlist + bản chép lời
+    const detail = createElement('div', { parent: body, attributes: { class: 'sc-detail' } });
+    const list = createElement('div', { parent: detail, attributes: { class: 'sc-list', hidden: '' } });
+    const transcript = createElement('div', { parent: detail, attributes: { class: 'sc-transcript' } });
+    const tbar = createElement('div', { parent: transcript, attributes: { class: 'sc-tbar' } });
+    createElement('span', { parent: tbar, text: 'Bản chép lời' });
+    const copyBtn = button(tbar, '📋 Copy', { hidden: '' });
+    const output = createElement('div', { parent: transcript, attributes: { class: 'sc-output' } });
+    createElement('div', { parent: detail, attributes: { class: 'sc-hint' }, text: 'Panel bản chép lời đang ẩn — bấm [c] chép lời (hoặc phím c) để hiện.' });
+
+    // trang danh sách (mọi trang khác)
+    const feed = createElement('div', { parent: body, attributes: { class: 'sc-feed', hidden: '' } });
+    const feedInner = createElement('div', { parent: feed, attributes: { class: 'sc-feed-inner' } });
+    const feedHead = createElement('div', { parent: feedInner, attributes: { class: 'sc-feed-head' } });
+    const rows = createElement('div', { parent: feedInner });
+    const feedStatus = createElement('div', { parent: feedInner, attributes: { class: 'sc-feed-status' } });
+    const moreBtn = button(feedInner, 'Tải thêm', { class: 'sc-more', hidden: '' });
+
+    // thanh search ở đáy
+    // thanh "đang phát" (miniplayer của YouTube bị lớp phủ che)
+    const mini = createElement('div', { parent: cover, attributes: { class: 'sc-mini', hidden: '' } });
+    const miniBar = createElement('div', { parent: mini, attributes: { class: 'sc-mini-bar' } });
+    const miniPrev = button(mini, '⏮', { class: 'is-icon', title: 'Bài trước', hidden: '' });
+    const miniPlay = button(mini, '⏸', { class: 'is-icon', title: 'Phát / dừng (phím k)' });
+    const miniNext = button(mini, '⏭', { class: 'is-icon', title: 'Bài tiếp', hidden: '' });
+    const miniInfo = createElement('div', { parent: mini, attributes: { class: 'sc-mini-info', title: 'Mở lại trang video' } });
+    const miniTitle = createElement('div', { parent: miniInfo, attributes: { class: 'sc-mini-title' } });
+    const miniMeta = createElement('div', { parent: miniInfo, attributes: { class: 'sc-mini-meta' } });
+    const miniExpand = button(mini, '⤢ Mở', { title: 'Mở lại trang video' });
+    const miniClose = button(mini, '✕', { class: 'is-icon', title: 'Tắt miniplayer' });
+    miniPlay.onclick = () => miniToggle();
+    miniPrev.onclick = () => miniSkip(MINI.prev);
+    miniNext.onclick = () => miniSkip(MINI.next);
+    miniInfo.onclick = miniExpand.onclick = () => miniOpen();
+    miniClose.onclick = () => miniCloseNow();
+
+    const foot = createElement('div', { parent: cover, attributes: { class: 'sc-foot' } });
+    const search = createElement('input', {
+      parent: foot,
+      attributes: { class: 'sc-search', type: 'search', placeholder: 'Tìm trên YouTube…  (phím /)', autocomplete: 'off', spellcheck: 'false' },
+    });
+    const searchBtn = button(foot, 'Tìm');
+
+    backBtn.onclick = () => history.back();
+    homeBtn.onclick = goHome;
+    closeBtn.onclick = () => close('user');
+    settingsBtn.onclick = () => toggleSettings();
+    transcriptBtn.onclick = () => toggleTranscript();
+    copyBtn.onclick = async () => {
+      if (!result) return;
+      copyBtn.textContent = (await copyText(result)) ? '✓ Đã copy' : '✗ Copy lỗi';
+    };
+    searchBtn.onclick = () => runSearch(search.value);
+    moreBtn.onclick = () => loadMore(true);
+    feed.addEventListener('scroll', () => {
+      if (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 400) loadMore(false);
+    }, { passive: true });
+
+    // click ra ngoài bảng giao diện thì đóng bảng
+    cover.addEventListener('pointerdown', event => {
+      if (!look.isOpen()) return;
+      if (look.panel.contains(event.target) || settingsBtn.contains(event.target)) return;
+      toggleSettings(false);
+    });
+
+    return {
+      cover, title, copyBtn, list, output, transcript, transcriptBtn,
+      detail, feed, feedHead, rows, feedStatus, moreBtn,
+      search, settingsBtn, look, panel: look.panel,
+      mini, miniBar, miniPlay, miniPrev, miniNext, miniTitle, miniMeta,
+    };
+  };
+
+  /* ===== theme / font (Look) ===== */
+
+  const applySettings = () => {
+    if (!ui) return;
+    settings = Look.apply(ui.cover, settings);
+    ui.look.refresh();
+  };
+
+  // onSettings: lưu chung cho mọi trang + đổi màu lớp che
+  const updateSettings = patch => {
+    settings = Look.merge(settings, patch);
+    applySettings();
+    options.onSettings?.(settings);
+  };
+
+  const toggleSettings = show => {
+    if (!ui) return;
+    ui.settingsBtn.classList.toggle('is-active', ui.look.show(show));
+  };
+
+  const setStatus = message => {
+    if (!ui) return;
+    ui.output.className = 'sc-output is-status';
+    ui.output.textContent = message;
+  };
+
+  const setResult = text => {
+    if (!ui) return;
+    ui.output.className = 'sc-output';
+    ui.output.textContent = text;
+    ui.output.scrollTop = 0;
+  };
+
+  const showCopy = (visible, enabled = false) => {
+    if (!ui) return;
+    ui.copyBtn.hidden = !visible;
+    ui.copyBtn.disabled = !enabled;
+    ui.copyBtn.textContent = '📋 Copy';
+  };
+
+  const renderPlaylist = () => {
+    if (!ui) return;
+
+    const playlist = readPlaylist();
+    const list = ui.list;
+
+    if (!playlist) {
+      // URL có playlist mà YouTube chưa vẽ xong: giữ nguyên cột (không nhảy bố cục)
+      if (hasPlaylistParam()) return showListPlaceholder();
+      list.replaceChildren();
+      list.hidden = true;
+      return;
+    }
+
+    list.replaceChildren();
+    list.hidden = false;
+
+    const current = currentVideoId();
+
+    createElement('div', {
+      parent: list,
+      attributes: { class: 'sc-list-head' },
+      text: (playlist.name || 'Playlist') + ' · ' + playlist.items.length + ' video',
+    });
+
+    let currentRow = null;
+
+    playlist.items.forEach(item => {
+      const isCurrent = item.videoId === current;
+      const row = createElement('a', {
+        parent: list,
+        attributes: {
+          class: 'sc-item' + (isCurrent ? ' is-current' : ''),
+          href: item.href,
+          title: item.title,
+        },
+      });
+      createElement('span', { parent: row, attributes: { class: 'sc-idx' }, text: isCurrent ? '▶' : item.index });
+      createElement('span', { parent: row, attributes: { class: 'sc-name' }, text: item.title });
+      createElement('span', { parent: row, attributes: { class: 'sc-dur' }, text: item.duration });
+
+      row.onclick = event => {
+        // Cmd/Ctrl/Shift/chuột giữa: để trình duyệt mở tab mới như link thường
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (isCurrent) return;
+
+        setStatus('Đang chuyển video...');
+        showCopy(false);
+
+        // Click link gốc của YouTube để chuyển trang kiểu SPA (không tải lại)
+        if (!(item.link?.isConnected && click(item.link))) location.href = item.href;
+      };
+
+      if (isCurrent) currentRow = row;
+    });
+
+    currentRow?.scrollIntoView({ block: 'center' });
+  };
+
+  // Giữ chỗ cột playlist ngay từ đầu để nội dung không bị đẩy sang khi playlist hiện ra
+  const showListPlaceholder = () => {
+    if (!ui || ui.list.childElementCount) return;
+    ui.list.hidden = false;
+    createElement('div', { parent: ui.list, attributes: { class: 'sc-list-head' }, text: 'Đang tải playlist...' });
+  };
+
+  /* ===== luồng chính ===== */
+
+  // Lỗi nghiệp vụ -> một dòng trong nội dung chính, không ra console
+  const describeFailure = (outcome, step) =>
+    outcome.reason === 'error'
+      ? 'Lỗi khi ' + step + ': ' + outcome.message
+      : 'Hết thời gian chờ khi ' + step + '.';
+
+  const load = async () => {
+    controller?.abort();
+    controller = new AbortController();
+    const { signal } = controller;
+    const stopped = () => signal.aborted || !ui;
+
+    result = '';
+    loadedVideoId = currentVideoId();
+    pageReadyFor = null;
+    transcriptFor = null;
+
+    showCopy(false);
+    setStatus('Đang tải video...');
+    if (hasPlaylistParam()) showListPlaceholder();
+
+    // 1. Chờ YouTube cập nhật trang sang video này (+ playlist nếu có). Lớp phủ có thể
+    //    mở từ lúc trang mới có <body> nên chờ lâu hơn; quá giờ vẫn đi tiếp.
+    await waitUntil(
+      () => pageVideoId() === loadedVideoId && (!hasPlaylistParam() || readPlaylist()),
+      { timeout: PAGE_TIMEOUT, signal }
+    );
+    if (stopped()) return;
+
+    ui.title.textContent = videoTitle();
+    lastWatch = {
+      videoId: loadedVideoId,
+      href: location.href,
+      title: videoTitle(),
+      channel: clean($('ytd-watch-metadata ytd-channel-name a, ytd-watch-metadata #owner #channel-name a')?.textContent),
+    };
+    renderPlaylist();
+    pageReadyFor = loadedVideoId;
+
+    // 2-3. Bản chép lời: chỉ khi panel đang bật (bật sau thì toggleTranscript() lấy)
+    if (transcriptOn) await loadTranscript(signal);
+  };
+
+  const loadTranscript = async signal => {
+    const stopped = () => signal.aborted || !ui;
+    const stale = lastResult;   // panel YouTube có thể còn bản của video trước
+    transcriptFor = loadedVideoId;
+    result = '';
+    showCopy(false);
+
+    // 2. Nút "Hiện bản chép lời": không có = video không có bản chép lời
+    setStatus('Đang tìm nút hiện bản chép lời...');
+    const button = await waitUntil(findTranscriptButton, { timeout: BUTTON_TIMEOUT, signal });
+    if (stopped()) return;
+
+    if (!button.ok) {
+      lastResult = '';
+      setStatus(
+        button.reason === 'timeout'
+          ? 'Video này không có bản chép lời (không thấy nút "Hiện bản chép lời" sau ' + BUTTON_TIMEOUT / 1000 + 's).'
+          : describeFailure(button, 'tìm nút bản chép lời')
+      );
+      return;
+    }
+
+    // 3. Mở panel và chờ nội dung
+    showCopy(true, false);
+    click(button.value);
+    setStatus('Đang mở bản chép lời...');
+
+    const transcript = await waitTranscript(stale, signal);
+    if (stopped()) return;
+
+    if (!transcript.ok) {
+      setStatus(
+        transcript.reason === 'timeout'
+          ? 'Hết ' + PANEL_TIMEOUT / 1000 + 's chờ bản chép lời. ' + PANEL_STATE_MESSAGE[transcript.state]
+          : describeFailure(transcript, 'đọc bản chép lời')
+      );
+      return;
+    }
+
+    result = transcript.value;
+    lastResult = result;
+    setResult(result);
+    showCopy(true, true);
+  };
+
+  /* ===== bật / tắt panel bản chép lời ===== */
+
+  const applyTranscriptView = () => {
+    if (!ui) return;
+    ui.transcript.hidden = !transcriptOn;
+    ui.detail.classList.toggle('no-transcript', !transcriptOn);
+    ui.transcriptBtn.classList.toggle('is-active', transcriptOn);
+    ui.transcriptBtn.setAttribute('aria-pressed', String(transcriptOn));
+  };
+
+  const toggleTranscript = (on = !transcriptOn) => {
+    if (!ui) return;
+    transcriptOn = on;
+    saveTranscriptFlag(on);
+    applyTranscriptView();
+
+    // bật khi trang video đã dựng xong mà chưa lấy bản chép lời -> lấy ngay
+    // (trang còn đang tải thì load() tự lấy khi xong)
+    if (on && isWatchPage() && controller && pageReadyFor === loadedVideoId && transcriptFor !== loadedVideoId) {
+      loadTranscript(controller.signal);
+    }
+  };
+
+  /* ===== điều hướng ===== */
+
+  // Click link gốc của YouTube để chuyển trang kiểu SPA; không có thì tải trang
+  const navigate = (href, link) => {
+    if (link?.isConnected && click(link)) return;
+    location.href = href;
+  };
+
+  const goHome = () => navigate('/', $$('ytd-topbar-logo-renderer a#logo, a#logo').find(isLive));
+
+  // Dùng ô search của YouTube (SPA). YouTube không chuyển trang thì tải thẳng trang kết quả.
+  const runSearch = value => {
+    const query = clean(value);
+    if (!query) return;
+
+    const href = '/results?search_query=' + encodeURIComponent(query).replace(/%20/g, '+');
+    const input = $$('input[name="search_query"]').find(isLive);
+    const form = input?.closest('form');
+
+    setFeedStatus('Đang tìm "' + query + '"...');
+
+    if (!form?.requestSubmit) {
+      location.href = href;
+      return;
+    }
+
+    input.value = query;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    form.requestSubmit();
+
+    setTimeout(() => {
+      if (ui && searchQuery() !== query) location.href = href;
+    }, 2500);
+  };
+
+  /* ===== trang danh sách ===== */
+
+  let feedObserver = null;
+  let feedTimer = 0;
+  let feedSignature = null;
+  let feedSince = 0;
+  let moreAt = 0;
+
+  const setFeedStatus = message => {
+    if (!ui) return;
+    ui.feedStatus.textContent = message;
+    ui.feedStatus.hidden = !message;
+  };
+
+  const renderFeedRow = (item, index) => {
+    const row = createElement('a', {
+      parent: ui.rows,
+      attributes: { class: 'sc-row', href: item.href, title: item.title },
+    });
+    createElement('span', { parent: row, attributes: { class: 'sc-idx' }, text: String(index + 1) });
+    const main = createElement('span', { parent: row, attributes: { class: 'sc-row-main' } });
+    const title = createElement('div', { parent: main, attributes: { class: 'sc-row-title' } });
+    if (item.kind) createElement('span', { parent: title, attributes: { class: 'sc-kind' }, text: '[' + item.kind + ']' });
+    title.append(item.title);
+    if (item.meta) createElement('div', { parent: main, attributes: { class: 'sc-row-meta' }, text: item.meta });
+    createElement('span', { parent: row, attributes: { class: 'sc-dur' }, text: item.duration });
+
+    row.onclick = event => {
+      // Cmd/Ctrl/Shift/chuột giữa: để trình duyệt mở tab mới như link thường
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      setFeedStatus('Đang mở "' + item.title + '"...');
+
+      // Shorts: mở bằng trình phát thường để có trang chi tiết + bản chép lời
+      if (item.kind === 'Shorts' && item.videoId) {
+        location.href = '/watch?v=' + item.videoId;
+        return;
+      }
+      navigate(item.href, item.link);
+    };
+  };
+
+  const renderFeed = () => {
+    feedTimer = 0;
+    if (!ui || isWatchPage()) return;
+
+    ui.title.textContent = pageTitle();
+
+    const items = readFeed();
+    const signature = location.href + '\n' + items.map(item => item.href).join('\n');
+    const hasMore = $$(FEED_MORE).some(isLive);
+    ui.moreBtn.hidden = !hasMore;
+
+    if (signature !== feedSignature) {
+      const samePage = feedSignature?.startsWith(location.href + '\n');
+      const scrollTop = ui.feed.scrollTop;
+      feedSignature = signature;
+
+      ui.rows.replaceChildren();
+      items.forEach(renderFeedRow);
+      ui.feedHead.textContent = items.length ? items.length + ' mục' + (hasMore ? ' (cuộn xuống để tải thêm)' : '') : '';
+      ui.feed.scrollTop = samePage ? scrollTop : 0;
+    }
+
+    if (items.length) setFeedStatus('');
+    else if (performance.now() - feedSince < PAGE_TIMEOUT) setFeedStatus('Đang tải trang...');
+    else setFeedStatus('Không thấy video nào trên trang này.');
+  };
+
+  const scheduleFeed = () => {
+    if (!feedTimer) feedTimer = setTimeout(renderFeed, FEED_DEBOUNCE);
+  };
+
+  // YouTube vẽ trang danh sách dần dần (và tải thêm khi cuộn): theo dõi DOM, vẽ lại khi đổi
+  const startFeed = () => {
+    feedSince = performance.now();
+    feedSignature = null;
+    ui.rows.replaceChildren();
+    ui.feedHead.textContent = '';
+    renderFeed();
+
+    if (!feedObserver) {
+      feedObserver = new MutationObserver(scheduleFeed);
+      feedObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    }
+    setTimeout(scheduleFeed, PAGE_TIMEOUT);   // hết giờ chờ: cập nhật thông báo trống
+  };
+
+  const stopFeed = () => {
+    feedObserver?.disconnect();
+    feedObserver = null;
+    clearTimeout(feedTimer);
+    feedTimer = 0;
+  };
+
+  const loadMore = force => {
+    const now = performance.now();
+    if (!force && now - moreAt < 1000) return;
+    moreAt = now;
+    if (loadMoreFeed()) setFeedStatus('Đang tải thêm...');
+  };
+
+  /* ===== miniplayer (thanh "đang phát" ở trang danh sách) ===== */
+
+  let lastWatch = null;   // video xem gần nhất ở trang chi tiết: tiêu đề dự phòng + link mở lại
+  let miniTimer = 0;
+
+  // Video đang ở miniplayer: YouTube chuyển trình phát vào ytd-miniplayer và đánh dấu ytd-app
+  const miniVideo = () => {
+    if (isWatchPage()) return null;
+    const root = $(MINI.root);
+    const active =
+      !!$('ytd-app')?.hasAttribute('miniplayer-is-active') ||
+      !!root?.classList.contains(MINI.visible);
+    const inMini = root && $('video', root);
+    const video = inMini || (active ? $(MINI.player) : null);
+    if (!video || !(video.currentSrc || video.src) || !(video.duration > 0)) return null;
+    // chưa chắc YouTube có đánh dấu không: video trong ytd-miniplayer mà đang phát cũng tính
+    if (!active && (video.paused || video.ended)) return null;
+    return video;
+  };
+
+  const formatTime = seconds => {
+    const total = Math.max(0, Math.floor(seconds || 0));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor(total / 60) % 60;
+    const sec = String(total % 60).padStart(2, '0');
+    return h ? h + ':' + String(m).padStart(2, '0') + ':' + sec : m + ':' + sec;
+  };
+
+  const updateMini = () => {
+    if (!ui) return;
+    const video = miniVideo();
+    ui.mini.hidden = !video;
+    if (!video) return;
+
+    const title = textOf(document, MINI.title) || lastWatch?.title || 'Video đang phát';
+    const channel = title === lastWatch?.title ? lastWatch.channel : '';
+    const subtitle = textOf(document, MINI.subtitle);
+    ui.miniTitle.textContent = (video.paused ? '⏸ ' : '▶ ') + title;
+    ui.miniMeta.textContent = [formatTime(video.currentTime) + ' / ' + formatTime(video.duration), channel, subtitle]
+      .filter(Boolean).join(' · ');
+    ui.miniPlay.textContent = video.paused ? '▶' : '⏸';
+
+    // ⏮ ⏭: chỉ khi YouTube có (playlist / danh sách kết hợp); nút ⏭ hiện tiêu đề bài tiếp
+    const prev = miniButton(MINI.prev);
+    const next = miniButton(MINI.next);
+    ui.miniPrev.hidden = !prev;
+    ui.miniNext.hidden = !next;
+    ui.miniNext.title = 'Bài tiếp (SHIFT+n)' + (next?.dataset.tooltipText ? ': ' + next.dataset.tooltipText : '');
+    ui.miniBar.style.width = (100 * video.currentTime / video.duration).toFixed(2) + '%';
+  };
+
+  const startMini = () => {
+    stopMini();
+    updateMini();
+    miniTimer = setInterval(updateMini, MINI_POLL);
+  };
+
+  const stopMini = () => {
+    clearInterval(miniTimer);
+    miniTimer = 0;
+    if (ui) ui.mini.hidden = true;
+  };
+
+  // Nút điều khiển của miniplayer YouTube (ẩn bằng display:none khi không rê chuột, vẫn click được)
+  const miniButton = selector => $$(selector).find(element => !isDisabled(element) && (element.tagName !== 'A' || element.hasAttribute('href'))) || null;
+
+  const miniSkip = selector => {
+    const target = miniButton(selector);
+    if (target) click(target);
+  };
+
+  const miniToggle = () => {
+    const video = miniVideo();
+    if (!video) return;
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+    updateMini();
+  };
+
+  // Mở lại trang video: nút "mở rộng" của YouTube giữ nguyên vị trí đang phát
+  const miniOpen = () => {
+    const expand = miniButton(MINI.expand);
+    if (expand) return click(expand);
+    if (lastWatch) navigate(lastWatch.href);
+  };
+
+  const miniCloseNow = () => {
+    const closeButton = miniButton(MINI.close);
+    if (closeButton) click(closeButton);
+    else miniVideo()?.pause();
+    if (ui) ui.mini.hidden = true;
+  };
+
+  /* ===== chuyển giữa trang chi tiết / danh sách ===== */
+
+  const route = () => {
+    if (!ui) return;
+
+    const detail = isWatchPage();
+    ui.detail.hidden = !detail;
+    ui.feed.hidden = detail;
+    ui.transcriptBtn.hidden = !detail;
+    if (document.activeElement !== ui.search) ui.search.value = searchQuery();
+
+    if (detail) {
+      stopFeed();
+      stopMini();
+      if (currentVideoId() === loadedVideoId) return renderPlaylist();
+      return load();
+    }
+
+    controller?.abort();
+    controller = null;
+    loadedVideoId = null;
+    pageReadyFor = null;
+    transcriptFor = null;
+    result = '';
+    showCopy(false);
+    startFeed();
+    startMini();
+  };
+
+  const onNavigateStart = () => {
+    if (ui && !isWatchPage()) setFeedStatus('Đang chuyển trang...');
+  };
+
+  // Chặn phím tắt của YouTube (space, k, j, f...) khi đang che trang; Cmd/Ctrl+C vẫn copy được.
+  // Sự kiện bị chặn ở window (capture) nên phím của ô search xử lý luôn ở đây.
+  const onKey = event => {
+    event.stopImmediatePropagation();
+    if (!ui) return;
+
+    const inSearch = event.target === ui.search;
+
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (!ui.panel.hidden) toggleSettings(false);
+      else if (inSearch) ui.search.blur();
+      else close('user');
+    } else if (inSearch && event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      runSearch(ui.search.value);
+    } else if (inSearch || event.metaKey || event.ctrlKey || event.altKey) {
+      // phím trong ô search / tổ hợp phím: để trình duyệt xử lý
+    } else if (event.key === '/') {
+      event.preventDefault();
+      ui.search.focus();
+      ui.search.select();
+    } else if (event.shiftKey && (event.key === 'N' || event.key === 'P') && !ui.mini.hidden) {
+      event.preventDefault();
+      miniSkip(event.key === 'N' ? MINI.next : MINI.prev);
+    } else if ((event.key === 'k' || event.key === 'K') && !ui.mini.hidden) {
+      event.preventDefault();
+      miniToggle();
+    } else if (event.key === 't' || event.key === 'T') {
+      event.preventDefault();
+      toggleSettings();
+    } else if ((event.key === 'c' || event.key === 'C') && isWatchPage()) {
+      event.preventDefault();
+      toggleTranscript();
+    }
+  };
+
+  const open = (opts = {}) => {
+    close('reopen');
+
+    options = opts;
+    settings = Look.normalize(opts.settings);
+    transcriptOn = loadTranscriptFlag();
+    ui = buildUI();
+    applyTranscriptView();
+    ui.title.textContent = document.title.replace(/ - YouTube$/, '') || 'YouTube';
+    applySettings();
+
+    window.addEventListener('keydown', onKey, true);
+    document.addEventListener('yt-navigate-start', onNavigateStart);
+    document.addEventListener('yt-navigate-finish', route);
+
+    route();
+    return true;
+  };
+
+  const close = (reason = 'api') => {
+    if (!ui) return;
+
+    controller?.abort();
+    controller = null;
+    stopFeed();
+    stopMini();
+    ui.cover.remove();
+    ui = null;
+    loadedVideoId = null;
+
+    window.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('yt-navigate-start', onNavigateStart);
+    document.removeEventListener('yt-navigate-finish', route);
+
+    const onClose = options.onClose;
+    options = {};
+    if (reason !== 'reopen') onClose?.(reason);
+  };
+
+  globalThis.YouTubeView = {
+    open,
+    close: () => close('api'),
+    isOpen: () => !!ui,
+  };
+})();

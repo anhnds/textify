@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "name": "Textify",
+  "version": "0.3.0",
+  "description": "Đọc web dạng chữ: YouTube thành danh sách / bản chép lời, trang khác thành read mode. Bật một lần, sang trang mới trong tab vẫn giữ.",
+  "permissions": [
+    "storage",
+    "scripting",
+    "webNavigation",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "action": {
+    "default_title": "Textify: tắt"
+  },
+  "commands": {
+    "toggle": {
+      "suggested_key": {
+        "default": "Alt+Shift+T"
+      },
+      "description": "Bật/tắt Textify cho tab hiện tại"
+    },
+    "toggle-alt": {
+      "suggested_key": {
+        "default": "Alt+Shift+R"
+      },
+      "description": "Bật/tắt Textify (phím cũ của Read Mode)"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/page-cover.js",
+        "src/look.js",
+        "src/sites.js",
+        "src/tray.js",
+        "src/readmode.js",
+        "src/youtube.js",
+        "src/content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}
