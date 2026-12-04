@@ -137,6 +137,8 @@ node <repo>/tools/site-test.js <repo> "$(node -e "console.log(require('playwrigh
 ## Hướng phát triển
 
 Config theo trang (read mode base + config + tray): [`docs/site-config.md`](docs/site-config.md).
+Config tự suy từ SEO (JSON-LD, `rel=next`, breadcrumb…), ô input nhiều mode, trải phẳng UI phức tạp:
+[`docs/auto-config.md`](docs/auto-config.md).
 
 ## Giới hạn
 

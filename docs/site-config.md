@@ -180,6 +180,9 @@ Mỗi bước tự chạy được, không phá hành vi hiện tại. **Đã l�
 
 ## 7. Rủi ro / cần quyết
 
+> Hướng tiếp: suy C tự động từ tín hiệu SEO để đa số trang không cần config tay — [`auto-config.md`](auto-config.md).
+
+
 - **Selector gãy** khi trang đổi giao diện: hiện `config: 0 khớp` trên thanh đầu khi selector không ra gì,
   và tự rơi về đoán (A thuần) thay vì trang trắng.
 - **Config người dùng là dữ liệu, không phải code**: không cho `eval` / hàm trong JSON. Cần biến đổi
