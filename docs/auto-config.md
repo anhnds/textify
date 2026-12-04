@@ -11,7 +11,10 @@ Mục tiêu:
 - **Nhập liệu kiểu TUI**: một ô input duy nhất, đổi mode khi cần nhiều loại nhập.
 - **UI phức tạp** (tab, accordion, carousel…) được trải phẳng thành chữ đọc tuần tự.
 
-> Trạng thái: **ý tưởng / căn cứ thiết kế**, chưa làm.
+> Trạng thái: **ý tưởng / căn cứ thiết kế**, chưa làm. Đã đo trên 35 trang thật và kiểm chứng nguồn (2026-12):
+> [`auto-config/research.md`](auto-config/research.md). Những chỗ dưới đây đánh dấu **(đo)** đã sửa theo kết quả đó.
+>
+> Không cần server: mọi thứ chạy trong extension (content script + service worker), xem research.md § 0.
 
 ## 1. Lớp C-auto
 
@@ -34,19 +37,19 @@ Trong mỗi ô, tín hiệu xếp theo thứ tự ưu tiên giảm dần.
 
 | Trường | Tín hiệu |
 |---|---|
-| `search.url` | JSON-LD `WebSite.potentialAction` (`SearchAction`, `urlTemplate` dạng `…{search_term_string}`) → ra thẳng URL search · `<link rel="search" type="application/opensearchdescription+xml">` (OpenSearch: fetch XML, lấy `Url[template]`, `{searchTerms}`) |
+| `search.url` | JSON-LD `WebSite.potentialAction` (`SearchAction`, `urlTemplate` dạng `…{search_term_string}`) → ra thẳng URL search · `<link rel="search" type="application/opensearchdescription+xml">` (OpenSearch: fetch XML, lấy `Url[template]`, `{searchTerms}`). **(đo)** Google bỏ sitelinks search box từ 11/2024, markup vẫn còn ở 28% trang chủ nhưng thường **chỉ ở trang chủ** → nhớ theo host |
 | `search.input` | `form[role=search] input`, `input[type=search]`, `input[name=q\|s\|query\|keyword\|search]` |
 | `scope` | `[itemprop=articleBody]` / JSON-LD `articleBody` (đối chiếu với chữ trong DOM) · đích của link "Skip to content" (`a[href^="#"]` đầu trang, chữ "skip / bỏ qua") · `main`, `[role=main]` · một `article` duy nhất · khối cha của `h1` có mật độ chữ cao nhất (kiểu Readability) |
-| `nav.next` / `nav.prev` | `link[rel=next/prev]` · `a[rel=next/prev]` · `nav[aria-label*=pagination i]`, `.pagination` · mẫu URL `?page=N`, `/page/N` |
+| `nav.next` / `nav.prev` | `link[rel=next/prev]` · `a[rel=next/prev]` · `nav[aria-label*=pagination i]`, `.pagination` · mẫu URL `?page=N`, `/page/N`. **(đo)** `rel=next` có thể là trang sau, bài sau hoặc chương sau → nhãn lấy chữ của link |
 | `nav.home` | JSON-LD `WebSite.url` · link logo trong `header` trỏ về `/` · `link[rel=home]` |
 | `id` | `og:site_name`, JSON-LD `WebSite.name` / `Organization.name` (rút gọn) |
 | `breadcrumb` *(mới)* | JSON-LD `BreadcrumbList` · `nav[aria-label*=breadcrumb i]` · microdata `itemtype*=BreadcrumbList` |
 | `title` *(mới)* | `h1` duy nhất · `og:title` · JSON-LD `headline` |
 | `meta` *(mới)* | tác giả: `rel=author`, `meta[name=author]`, JSON-LD `author` · ngày: `<time datetime>`, `article:published_time` / `modified_time`, `datePublished` / `dateModified` |
-| `hide` | `header`, `footer`, `nav`, `aside` nằm ngoài `main` · `[role=banner\|contentinfo\|complementary]` · `[data-nosnippet]` (vùng site đánh dấu không đưa vào snippet Google, thường là râu ria) · khối toàn link `rel=sponsored` (quảng cáo) · `role=dialog` / `aria-modal` ngoài `main` (cookie, popup) |
+| `hide` | `header`, `footer`, `nav`, `aside` nằm ngoài `main` · `[role=banner\|contentinfo\|complementary]` · `[data-nosnippet]` có chữ, trừ `img` / `figure` (**(đo)** thấy cả trên cookie banner, quảng cáo lẫn ảnh trong bài) · khối toàn link `rel=sponsored` (quảng cáo) · `role=dialog` / `aria-modal` ngoài `main` (cookie, popup) |
 | `list` | JSON-LD `ItemList` (`itemListElement[].url / name`) · `Product` / `Offer` lặp lại · nhóm anh em lặp cùng cấu trúc (heading + link) ≥ 3 |
 | `feed` *(mới)* | `link[rel=alternate][type*=rss\|atom]`: nguồn sạch cho trang danh sách của blog / báo |
-| `source` *(mới)* | `link[rel=amphtml]`: bản AMP gần như sạch sẵn; dùng làm nguồn dự phòng khi trang gốc quá nhiễu (`:amp`) |
+| ~~`source`~~ | ~~`link[rel=amphtml]`~~ **(đo)** bỏ: 0/33 trang trong bộ đo, < 1% toàn web (Web Almanac 2025) |
 | `lang` | `html[lang]`; `link[rel=alternate][hreflang]` → action đổi ngôn ngữ |
 | `type` *(mới)* | `og:type`, JSON-LD `@type`, cấu trúc DOM (mục 1.2) |
 
@@ -88,7 +91,7 @@ Thanh đáy chỉ có **một ô**. Gõ tiền tố khi ô trống để đổi 
 | `?` | Tìm trong trang: lọc + highlight dòng khớp, `n` / `N` nhảy | `? find › timeout` |
 | `>` | Đi tới: fuzzy trong chỉ mục điều hướng | `> go › pricing` |
 | `#` | Nhảy heading (TOC) | `# toc › install` |
-| `:` | Lệnh | `:theme nord`, `:next`, `:amp`, `:config` |
+| `:` | Lệnh | `:theme nord`, `:next`, `:config` |
 | `@` | Điền form của trang | `@ form [2/4] Mật khẩu ›` |
 
 Mode mặc định theo loại trang: `list` → lọc; trang có search → search; còn lại → `?`.
@@ -126,8 +129,9 @@ Form nhiều ô (đăng nhập, bộ lọc, liên hệ) trở thành **wizard t�
 
 ## 5. Lộ trình
 
-1. **`detect.js` đợt 1**: SearchAction, OpenSearch, `rel=next/prev`, breadcrumb, skip link, `articleBody`,
-   `data-nosnippet`. Truy vấn DOM rẻ, độ chính xác cao, phủ rộng.
+1. **`detect.js` đợt 1** **(đo, sửa)**: `type` (og:type + @type), `id`, `title`, `search.input` (DOM),
+   `rel=next/prev`, breadcrumb, `meta`, `scope` (articleBody → khối nhỏ nhất chứa `h1`). SearchAction /
+   OpenSearch nhớ theo host. Bản thử: [`auto-config/tools/detect.js`](auto-config/tools/detect.js), trung vị 6 ms.
 2. **`[s]` hiện nguồn auto + nút Chốt**.
 3. **Ô input nhiều mode**: `/` `?` `#` `:` trước; `>` khi có chỉ mục điều hướng.
 4. **Loại trang + preset**, gộp với renderer `list`.
