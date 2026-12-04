@@ -1913,8 +1913,7 @@ globalThis.ReadMode = globalThis.ReadMode || (() => {
       more.textContent = MORE_IDLE;
 
       scopeButton.hidden = !article;
-      scopeButton.textContent =
-        '[f] ' + (state.scope === 'article' ? 'toàn trang' : 'bài viết');
+      tray.setLabel('f', state.scope === 'article' ? 'toàn trang' : 'bài viết');
 
       app.scrollTop = 0;
     };

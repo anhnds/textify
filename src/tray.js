@@ -14,8 +14,11 @@
  *   });
  *   -> { head, foot (null nếu không có search), meta, buttons: { key: element },
  *        keys: { key: fn },   // t s / n p + phím của actions
+ *        setLabel(key, label),  // đổi nhãn nút (đừng gán textContent: mất phần thu gọn)
  *        closePanels() -> đã đóng bảng nào không, refreshLook(), notice(text) }
  *   Tray.css(scope)  — CSS (scope: tiền tố selector, '' trong shadow root)
+ * Thanh đầu luôn một dòng: hẹp dần thì thu nhãn nút, ẩn meta, gấp nút vào menu […]
+ * (xem fit bên dưới). Lớp phủ YouTube dùng lại: Tray.fitCss(scope), Tray.fit(head), Tray.setLabel.
  */
 (() => {
   'use strict';
@@ -29,11 +32,11 @@
   const css = (scope = '') => {
     const S = scope ? scope + ' ' : '';
     return [
-      S + '.tx-head { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap;',
+      S + '.tx-head { position: sticky; top: 0; z-index: 2; display: flex;',
       '  align-items: center; gap: 6px 12px; padding: 8px 16px; background: var(--bg);',
       '  border-bottom: 1px solid var(--border); color: var(--muted); font: 12px/1.4 ' + MONO + '; }',
       S + '.tx-prompt { color: var(--accent); font-weight: bold; }',
-      S + '.tx-grow { flex: 1; }',
+      S + '.tx-grow { flex: 1 1 0; }',
       S + '.tx-notice { color: var(--warn); }',
       S + '.tx-head > button, ' + S + '.tx-foot > button { all: unset; cursor: pointer; color: var(--fg);',
       '  padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; }',
@@ -60,7 +63,153 @@
       S + '.tx-probe td { padding: 2px 6px 2px 0; vertical-align: top; overflow-wrap: anywhere; }',
       S + '.tx-probe td:last-child { text-align: right; white-space: nowrap; }',
       S + '.tx-probe .is-zero { color: var(--warn); }',
+    ].join('\n') + '\n' + fitCss(scope);
+  };
+
+  /* ---------- Thanh đầu luôn một dòng (fit) ----------
+   * Dùng chung cho .tx-head (read mode) và .sc-head (YouTube): thêm class tx-fit vào thanh.
+   * Thanh hẹp dần thì thu gọn theo bậc, đo bằng chính độ rộng của thanh (ResizeObserver):
+   *   is-compact  nút chỉ còn phím: [t] giao diện -> [t] (nhãn vẫn ở title / aria-label)
+   *   is-narrow   ẩn .tx-meta (số dòng / link…)
+   *   gấp nút     nút có data-fold (số nhỏ gấp trước) chuyển vào menu […]; [esc] không gấp
+   *   is-tight    tiêu đề cắt tới 0 (trước đó giữ tối thiểu 10ch)
+   * Tiêu đề / thông báo luôn co được (cắt "…"), nút không co. */
+  const fitCss = (scope = '') => {
+    const S = scope ? scope + ' ' : '';
+    const H = S + '.tx-fit';
+    return [
+      H + ' { flex-wrap: nowrap; white-space: nowrap; }',
+      H + ' > * { flex-shrink: 0; }',
+      H + ' > .tx-title, ' + H + ' > .tx-notice { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }',
+      H + ' > .tx-title { min-width: 10ch; }',
+      H + '.is-compact { column-gap: 8px; }',
+      H + '.is-compact .tx-label { display: none; }',
+      H + '.is-narrow > .tx-meta { display: none; }',
+      H + '.is-tight > .tx-title { min-width: 0; }',
+      H + ' > .is-folded { display: none !important; }',
+      S + '.tx-menu { position: absolute; top: 100%; right: 16px; z-index: 3; margin-top: 6px;',
+      '  display: flex; flex-direction: column; gap: 2px; min-width: 160px; max-width: calc(100% - 32px);',
+      '  max-height: calc(100vh - 120px); overflow: auto; padding: 6px; box-sizing: border-box;',
+      '  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;',
+      '  box-shadow: 0 8px 24px rgba(0,0,0,.4); font: 12px/1.4 ' + MONO + '; }',
+      S + '.tx-menu[hidden] { display: none !important; }',
+      S + '.tx-menu button { all: unset; box-sizing: border-box; cursor: pointer; padding: 4px 8px;',
+      '  border-radius: 4px; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+      S + '.tx-menu button:hover, ' + S + '.tx-menu button:focus-visible { background: var(--surface); }',
+      S + '.tx-menu button.is-active { color: var(--accent); }',
     ].join('\n');
+  };
+
+  // Nhãn nút: <span.tx-key>[t]</span><span.tx-label> giao diện</span>; thu gọn thì ẩn .tx-label
+  // key: phần luôn hiện ('[t]', '←'); không có key thì cả nhãn luôn hiện. Gọi lại để đổi nhãn.
+  // title = nhãn đầy đủ + mô tả (mô tả lấy từ title lúc gọi lần đầu)
+  const setLabel = (button, key, label = '') => {
+    if (!key) [key, label] = [label, ''];
+    const full = label ? key + ' ' + label : key;
+    if (!('tip' in button.dataset)) button.dataset.tip = button.title || '';
+    const tip = button.dataset.tip;
+    button.replaceChildren();
+    el('span', button, { cls: 'tx-key', text: key });
+    if (label) el('span', button, { cls: 'tx-label', text: ' ' + label });
+    button.setAttribute('aria-label', full);
+    button.title = tip && tip !== full ? full + ' — ' + tip : full;
+  };
+
+  // fit(head, { before }): gắn ResizeObserver + menu […] (đặt trước nút `before`, thường là [esc]).
+  // -> { more, menu: { panel, show, isOpen }, update(), destroy() }
+  const fit = (head, { before = null } = {}) => {
+    head.classList.add('tx-fit');
+
+    const more = btn(null, '[…]', { title: 'Các nút khác', attrs: { 'aria-label': 'Các nút khác', 'aria-haspopup': 'menu' } });
+    head.insertBefore(more, before);
+    const panel = el('div', head, { cls: 'tx-menu', attrs: { role: 'menu' } });
+    panel.hidden = true;
+
+    const folded = () => [...head.querySelectorAll(':scope > button.is-folded')].filter(button => !button.hidden);
+
+    const renderMenu = () => {
+      panel.replaceChildren();
+      folded().forEach(button => {
+        const item = btn(panel, button.getAttribute('aria-label') || button.textContent, { title: button.title, attrs: { role: 'menuitem' } });
+        item.classList.toggle('is-active', button.classList.contains('is-active'));
+        item.onclick = () => {
+          show(false);
+          button.click();
+        };
+      });
+    };
+
+    const show = (visible = panel.hidden) => {
+      panel.hidden = !visible;
+      if (visible) renderMenu();
+      more.setAttribute('aria-expanded', String(visible));
+      more.classList.toggle('is-active', visible);
+      return visible;
+    };
+
+    // Không tràn: nội dung không rộng hơn thanh (panel / menu là absolute, không tính)
+    const fits = () => head.scrollWidth <= head.clientWidth;
+
+    // Luôn đo lại từ bậc rộng nhất: kết quả chỉ phụ thuộc độ rộng hiện tại, không dao động
+    const update = () => {
+      head.classList.remove('is-compact', 'is-narrow', 'is-tight');
+      head.querySelectorAll(':scope > .is-folded').forEach(button => button.classList.remove('is-folded'));
+      more.classList.add('is-folded');
+
+      if (!fits()) head.classList.add('is-compact');
+      if (!fits()) head.classList.add('is-narrow');
+      if (!fits()) {
+        more.classList.remove('is-folded');
+        const candidates = [...head.querySelectorAll(':scope > button[data-fold]')]
+          .filter(button => !button.hidden)
+          .sort((a, b) => a.dataset.fold - b.dataset.fold);
+        for (const button of candidates) {
+          if (fits()) break;
+          button.classList.add('is-folded');
+        }
+        if (!folded().length) more.classList.add('is-folded');
+      }
+      if (!fits()) head.classList.add('is-tight');
+
+      if (!panel.hidden) {
+        if (folded().length) renderMenu();
+        else show(false);
+      }
+    };
+
+    let frame = 0;
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = 0;
+        update();
+      });
+    };
+
+    const resize = new ResizeObserver(schedule);
+    resize.observe(head);
+
+    // Nội dung thanh đổi (meta, thông báo, nút hiện / ẩn / đổi nhãn) -> đo lại; bỏ qua thay đổi trong bảng / menu
+    const mutation = new MutationObserver(records => {
+      if (records.some(record => {
+        const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        return !node?.closest('.sc-settings, .tx-menu');
+      })) schedule();
+    });
+    mutation.observe(head, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
+
+    document.fonts?.ready.then(schedule);
+    update();
+
+    return {
+      more,
+      menu: { panel, show, isOpen: () => !panel.hidden },
+      update,
+      destroy: () => {
+        resize.disconnect();
+        mutation.disconnect();
+        cancelAnimationFrame(frame);
+      },
+    };
   };
 
   const el = (tag, parent, { cls, text, title, attrs } = {}) => {
@@ -225,6 +374,17 @@
 
   /* ---------- Tray ---------- */
 
+  // Thứ tự gấp vào menu […] khi thanh quá hẹp: số nhỏ gấp trước. [esc] không bao giờ gấp.
+  const FOLD = { config: 10, actions: 20, buttons: 30, home: 40, back: 41, prev: 50, next: 51, look: 60 };
+
+  // Nút có nhãn thu gọn được (setLabel); fold: thứ tự gấp vào menu
+  const labelled = (parent, key, label, { title, fold } = {}) => {
+    const element = btn(parent, '', { title });
+    setLabel(element, key, label);
+    if (fold != null) element.dataset.fold = fold;
+    return element;
+  };
+
   const mount = ({ parent, site, prompt = '$ read', title = location.hostname, buttons = [], look, onSite, onExit }) => {
     const head = el('header', parent, { cls: 'tx-head' });
     const nav = site.nav || {};
@@ -234,12 +394,12 @@
     el('span', head, { cls: 'tx-prompt', text: site.id ? '$ ' + site.id : prompt });
 
     if (nav.home) {
-      btn(head, '← lùi', { title: 'Quay lại trang trước' }).onclick = () => history.back();
-      btn(head, '⌂', { title: 'Trang chủ' }).onclick = () => go(nav.home, 'nav.home');
+      labelled(head, '←', 'lùi', { title: 'Quay lại trang trước', fold: FOLD.back }).onclick = () => history.back();
+      labelled(head, '⌂', 'trang chủ', { title: 'Trang chủ', fold: FOLD.home }).onclick = () => go(nav.home, 'nav.home');
     }
 
-    el('span', head, { text: title });
-    const meta = el('span', head);
+    el('span', head, { cls: 'tx-title', text: title, title });
+    const meta = el('span', head, { cls: 'tx-meta' });
     const noticeEl = el('span', head, { cls: 'tx-notice' });
     el('span', head, { cls: 'tx-grow' });
 
@@ -261,8 +421,8 @@
       else notice('không thấy ' + field);
     };
 
-    const addButton = ({ key, label, title: tip, run }) => {
-      const element = btn(head, key ? '[' + key + '] ' + label : label, { title: tip });
+    const addButton = ({ key, label, title: tip, run, fold }) => {
+      const element = labelled(head, key ? '[' + key + ']' : '', label, { title: tip, fold });
       element.onclick = () => run();
       if (key) {
         keys[key] = run;
@@ -271,10 +431,11 @@
       return element;
     };
 
-    buttons.forEach(addButton);
+    // nút của renderer: nút sau gấp trước
+    buttons.forEach((button, i) => addButton({ fold: FOLD.buttons + buttons.length - i, ...button }));
 
-    if (nav.prev) addButton({ key: 'p', label: 'trước', title: 'Trang trước (nav.prev)', run: () => go(nav.prev, 'nav.prev') });
-    if (nav.next) addButton({ key: 'n', label: 'sau', title: 'Trang sau (nav.next)', run: () => go(nav.next, 'nav.next') });
+    if (nav.prev) addButton({ key: 'p', label: 'trước', title: 'Trang trước (nav.prev)', fold: FOLD.prev, run: () => go(nav.prev, 'nav.prev') });
+    if (nav.next) addButton({ key: 'n', label: 'sau', title: 'Trang sau (nav.next)', fold: FOLD.next, run: () => go(nav.next, 'nav.next') });
 
     (site.actions || []).forEach((action, i) => {
       const key = action.key && !keys[action.key] ? action.key : '';
@@ -282,6 +443,7 @@
         key,
         label: action.label || 'action ' + (i + 1),
         title: action.click,
+        fold: FOLD.actions,
         run: () => go(action.click, 'actions[' + i + ']'),
       });
     });
@@ -304,20 +466,27 @@
       };
     };
 
-    const configButton = btn(head, '[s] config', { title: 'Config trang này (selector search, nav…)' });
+    const configButton = labelled(head, '[s]', 'config', { title: 'Config trang này (selector search, nav…)', fold: FOLD.config });
     const config = configPanel({ parent: head, site, onSite });
     keys.s = addPanel(config, configButton);
     configButton.onclick = () => keys.s();
 
     let lookPanel = null;
     if (look) {
-      const lookButton = btn(head, '[t] giao diện', { title: 'Theme, font, cỡ chữ' });
+      const lookButton = labelled(head, '[t]', 'giao diện', { title: 'Theme, font, cỡ chữ', fold: FOLD.look });
       lookPanel = Look.panel({ parent: head, get: look.get, onChange: look.onChange });
       keys.t = addPanel(lookPanel, lookButton);
       lookButton.onclick = () => keys.t();
     }
 
-    btn(head, '[esc] thoát').onclick = () => onExit?.();
+    const exitButton = labelled(head, '[esc]', 'thoát');
+    exitButton.onclick = () => onExit?.();
+
+    // Luôn một dòng: hẹp thì thu nhãn, ẩn meta, gấp nút vào menu […] (đứng trước [esc])
+    const fitter = fit(head, { before: exitButton });
+    const menuButton = fitter.more;
+    const toggleMenu = addPanel(fitter.menu, menuButton);
+    menuButton.onclick = () => toggleMenu();
 
     // click ra ngoài bảng thì đóng bảng
     parent.addEventListener('pointerdown', event => {
@@ -410,11 +579,12 @@
       meta,
       buttons: buttonMap,
       keys,
+      setLabel: (key, label) => buttonMap[key] && setLabel(buttonMap[key], '[' + key + ']', label),
       notice,
       closePanels,
       refreshLook: () => lookPanel?.refresh(),
     };
   };
 
-  globalThis.Tray = Object.freeze({ mount, css });
+  globalThis.Tray = Object.freeze({ mount, css, fitCss, fit, setLabel });
 })();

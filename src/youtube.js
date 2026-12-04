@@ -7,7 +7,8 @@
  *  - Danh sách (mọi trang khác: trang chủ, kết quả tìm kiếm, kênh, playlist...): danh sách
  *    video dạng chữ, click để mở; cuộn xuống tự tải thêm.
  * Cả hai: thanh search YouTube ở đáy; đầu trang kiểu readmode, [t] giao diện mở bảng
- * theme / font / cỡ chữ (src/look.js — phải nạp trước file này).
+ * theme / font / cỡ chữ (src/look.js — phải nạp trước file này). Thanh đầu luôn một dòng,
+ * thu gọn như thanh của read mode (Tray.fit trong src/tray.js — cũng nạp trước).
  *
  * API: YouTubeView.open({ settings, onClose(reason), onSettings(settings) }) / close() / isOpen()
  *   settings: cài đặt giao diện (content.js đọc chrome.storage.local, lưu lại qua onSettings)
@@ -169,9 +170,9 @@
     C + ' a{color:inherit;text-decoration:none}',
     // đầu trang
     // đầu trang: giống thanh của readmode ($ read ... [t] giao diện [esc] thoát)
-    C + ' .sc-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 16px;border-bottom:1px solid var(--border);position:relative;color:var(--muted);font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}',
+    C + ' .sc-head{display:flex;align-items:center;gap:6px 12px;padding:8px 16px;border-bottom:1px solid var(--border);position:relative;color:var(--muted);font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}',
     C + ' .sc-prompt{color:var(--accent);font-weight:bold}',
-    C + ' .sc-title{flex:1;min-width:0;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    C + ' .sc-title{flex:1;color:var(--fg)}',   // co / cắt "…": .tx-title của Tray.fitCss
     C + ' .sc-head > button{all:unset;cursor:pointer;color:var(--fg);padding:2px 8px;border:1px solid var(--border);border-radius:4px;font:inherit}',
     C + ' .sc-head > button:hover{border-color:var(--muted)}',
     // thân
@@ -218,7 +219,7 @@
     C + ' .sc-search{flex:1;min-width:0;padding:7px 12px;font-size:.93em;background:var(--surface);color:var(--fg);border:1px solid var(--border);border-radius:4px;outline:none}',
     C + ' .sc-search:focus{border-color:var(--accent)}',
     C + ' .sc-search::placeholder{color:var(--muted)}',
-  ].join('\n') + '\n' + Look.css(C);   // bảng giao diện
+  ].join('\n') + '\n' + Look.css(C) + '\n' + Tray.fitCss(C);   // bảng giao diện, thanh đầu một dòng
 
   /* ===== đọc trang YouTube ===== */
 
@@ -444,6 +445,13 @@
   const button = (parent, text, attributes = {}) =>
     createElement('button', { parent, text, attributes: { type: 'button', ...attributes } });
 
+  // nút thu gọn được: [t] giao diện -> [t] khi thanh hẹp (Tray.setLabel)
+  const labelled = (parent, key, label, attributes = {}) => {
+    const element = button(parent, '', attributes);
+    Tray.setLabel(element, key, label);
+    return element;
+  };
+
   const buildUI = () => {
     $('#' + COVER_ID)?.remove();
 
@@ -453,13 +461,16 @@
 
     const head = createElement('div', { parent: cover, attributes: { class: 'sc-head' } });
     createElement('span', { parent: head, attributes: { class: 'sc-prompt' }, text: '$ ytb' });
-    const backBtn = button(head, '← lùi', { title: 'Quay lại trang trước' });
-    const homeBtn = button(head, '⌂ trang chủ', { title: 'Trang chủ YouTube' });
-    const title = createElement('div', { parent: head, attributes: { class: 'sc-title' } });
-    const transcriptBtn = button(head, '[c] chép lời', { title: 'Hiện / ẩn panel bản chép lời', hidden: '' });
-    const settingsBtn = button(head, '[t] giao diện', { title: 'Theme, font, cỡ chữ' });
-    const closeBtn = button(head, '[esc] thoát');
+    // data-fold: thứ tự gấp vào menu […] khi thanh quá hẹp (số nhỏ gấp trước); [esc] không gấp
+    const backBtn = labelled(head, '←', 'lùi', { title: 'Quay lại trang trước', 'data-fold': '41' });
+    const homeBtn = labelled(head, '⌂', 'trang chủ', { title: 'Trang chủ YouTube', 'data-fold': '40' });
+    const title = createElement('div', { parent: head, attributes: { class: 'sc-title tx-title' } });
+    const transcriptBtn = labelled(head, '[c]', 'chép lời', { title: 'Hiện / ẩn panel bản chép lời', hidden: '', 'data-fold': '50' });
+    const settingsBtn = labelled(head, '[t]', 'giao diện', { title: 'Theme, font, cỡ chữ', 'data-fold': '60' });
+    const closeBtn = labelled(head, '[esc]', 'thoát');
     const look = Look.panel({ parent: head, get: () => settings, onChange: patch => updateSettings(patch) });
+    const fit = Tray.fit(head, { before: closeBtn });
+    const more = fit.more;
 
     const body = createElement('div', { parent: cover, attributes: { class: 'sc-body' } });
 
@@ -510,6 +521,7 @@
     homeBtn.onclick = goHome;
     closeBtn.onclick = () => close('user');
     settingsBtn.onclick = () => toggleSettings();
+    more.onclick = () => toggleMenu();
     transcriptBtn.onclick = () => toggleTranscript();
     copyBtn.onclick = async () => {
       if (!result) return;
@@ -521,8 +533,9 @@
       if (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 400) loadMore(false);
     }, { passive: true });
 
-    // click ra ngoài bảng giao diện thì đóng bảng
+    // click ra ngoài bảng giao diện / menu […] thì đóng
     cover.addEventListener('pointerdown', event => {
+      if (fit.menu.isOpen() && !fit.menu.panel.contains(event.target) && !more.contains(event.target)) toggleMenu(false);
       if (!look.isOpen()) return;
       if (look.panel.contains(event.target) || settingsBtn.contains(event.target)) return;
       toggleSettings(false);
@@ -531,7 +544,7 @@
     return {
       cover, title, copyBtn, list, output, transcript, transcriptBtn,
       detail, feed, feedHead, rows, feedStatus, moreBtn,
-      search, settingsBtn, look, panel: look.panel,
+      search, settingsBtn, look, panel: look.panel, fit, more,
       mini, miniBar, miniPlay, miniPrev, miniNext, miniTitle, miniMeta,
     };
   };
@@ -551,9 +564,18 @@
     options.onSettings?.(settings);
   };
 
+  // Bảng giao diện và menu […] không mở cùng lúc
   const toggleSettings = show => {
     if (!ui) return;
-    ui.settingsBtn.classList.toggle('is-active', ui.look.show(show));
+    const visible = ui.look.show(show);
+    if (visible) toggleMenu(false);
+    ui.settingsBtn.classList.toggle('is-active', visible);
+  };
+
+  const toggleMenu = show => {
+    if (!ui) return;
+    const visible = ui.fit.menu.show(show);
+    if (visible) toggleSettings(false);
   };
 
   const setStatus = message => {
@@ -1030,6 +1052,7 @@
     if (event.key === 'Escape') {
       event.preventDefault();
       if (!ui.panel.hidden) toggleSettings(false);
+      else if (ui.fit.menu.isOpen()) toggleMenu(false);
       else if (inSearch) ui.search.blur();
       else close('user');
     } else if (inSearch && event.key === 'Enter' && !event.isComposing) {
@@ -1082,6 +1105,7 @@
     controller = null;
     stopFeed();
     stopMini();
+    ui.fit.destroy();
     ui.cover.remove();
     ui = null;
     loadedVideoId = null;

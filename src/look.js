@@ -108,7 +108,7 @@
   const css = (scope = '') => {
     const S = (scope ? scope + ' ' : '') + '.sc-settings';
     return [
-      S + '{position:absolute;top:100%;right:16px;z-index:3;width:400px;max-width:calc(100vw - 32px);max-height:calc(100vh - 120px);overflow:auto;margin-top:6px;padding:12px;box-sizing:border-box;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.4);font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;text-align:left;cursor:default}',
+      S + '{position:absolute;top:100%;right:16px;z-index:3;width:400px;max-width:calc(100% - 32px);max-height:calc(100vh - 120px);overflow:auto;margin-top:6px;padding:12px;box-sizing:border-box;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.4);font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;text-align:left;cursor:default}',
       S + '[hidden]{display:none !important}',
       S + ' *{box-sizing:border-box}',
       S + ' button{all:unset;box-sizing:border-box;cursor:pointer;padding:6px 10px;background:var(--surface);color:var(--fg);border:1px solid var(--border);border-radius:4px;font-size:13px;line-height:1.3}',
