@@ -25,5 +25,9 @@ Selector người dùng đưa cho một phần tử của trang gốc (ô search
 _Avoid_: override, rule
 
 **C-auto**:
-Phần C tự suy từ tín hiệu SEO / semantic của trang, tầng thấp nhất khi ghép config.
+Phần C Textify tự đọc từ những ghi chú trang để sẵn cho máy tìm kiếm (tên site, ô search, trang sau…), ưu tiên thấp nhất khi ghép config. Chỉ gồm điều đúng cho cả site; không gồm **Thông tin trang** và không gồm vùng đọc.
 _Avoid_: auto-config (khi nói về dữ liệu), heuristic
+
+**Thông tin trang** (PageInfo):
+Những gì Textify biết về riêng trang đang mở: loại trang (bài hay danh sách), tiêu đề, tác giả, ngày, breadcrumb. Khác với C là cách đọc cả site. Không lưu, đọc lại mỗi khi đổi trang; người dùng chỉ sửa được loại trang.
+_Avoid_: metadata, page config
