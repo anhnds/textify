@@ -28,6 +28,18 @@ _Avoid_: override, rule
 Phần C Textify tự đọc từ những ghi chú trang để sẵn cho máy tìm kiếm (tên site, ô search, trang sau…), ưu tiên thấp nhất khi ghép config. Chỉ gồm điều đúng cho cả site; không gồm **Thông tin trang** và không gồm vùng đọc.
 _Avoid_: auto-config (khi nói về dữ liệu), heuristic
 
+**Độ tin cậy**:
+Mức chắc chắn của một giá trị **C-auto**: `cao`, `vừa` hoặc `thấp`. `cao` và `vừa` được áp dụng ngay; `thấp` chỉ hiện như gợi ý.
+_Avoid_: confidence, điểm
+
+**Nhớ theo host**:
+Textify giữ lại một giá trị **C-auto** chỉ thấy được ở vài trang của site (vd. cách search thấy ở trang chủ) để dùng cho mọi trang cùng host. Vẫn là C-auto: tự cập nhật khi thấy lại, tự quên khi trang chủ không còn.
+_Avoid_: cache, lưu
+
+**Ghim**:
+Người dùng nhận một giá trị **C-auto** làm config của mình, để nó giữ nguyên dù trang đổi. Bỏ ghim thì giá trị quay về tự động.
+_Avoid_: Chốt, Save, Lưu (Lưu là lưu config người dùng tự gõ)
+
 **Thông tin trang** (PageInfo):
 Những gì Textify biết về riêng trang đang mở: loại trang (bài hay danh sách), tiêu đề, tác giả, ngày, breadcrumb. Khác với C là cách đọc cả site. Không lưu, đọc lại mỗi khi đổi trang; người dùng chỉ sửa được loại trang.
 _Avoid_: metadata, page config

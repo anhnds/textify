@@ -164,7 +164,7 @@ type    JSON-LD / microdata @type · og:type=article · app (ít chữ, nhiều 
 1. **`detect.js` đợt 1**: `type` (og:type + @type), `id` (og:site_name), `title` (h1 / headline có đối chiếu),
    `search.input` (DOM), `nav.next/prev` (rel), `breadcrumb`, `meta`, `scope` theo § 4. Bỏ AMP.
 2. **Nhớ theo host** (`chrome.storage.local`): `search.url` từ SearchAction / OpenSearch, `id`.
-3. **`[s]` hiện nguồn + Chốt** như cũ.
+3. **`[s]` hiện nguồn + Ghim** như cũ.
 4. Các bước còn lại giữ nguyên.
 
 ## 6. Chạy lại phép đo

@@ -27,8 +27,9 @@ Thứ tự ghép config hiện tại (`Sites.resolve`): `{} ← built-in ← use
 - `src/detect.js` (mới): `Detect.run(document)` trả về **config cùng schema** với `sites.js` (vẫn là dữ liệu, không
   có hàm), kèm `provenance`: mỗi trường lấy từ đâu và độ tin cậy (`cao` / `vừa` / `thấp`).
 - Built-in và config người dùng chỉ còn **sửa chỗ auto đoán sai**, không phải khai báo lại từ đầu.
-- Bảng `[s]` hiện nguồn của từng trường, vd. `scope ← itemprop=articleBody (cao)`, và nút **Chốt**: chép giá trị
-  auto sang config người dùng (để cố định khi trang thay đổi).
+- Bảng `[s]` hiện nguồn của từng trường, vd. `search.url ← JSON-LD SearchAction (cao)`, và nút **Ghim**: chép giá
+  trị auto sang config người dùng (để cố định khi trang thay đổi). Chi tiết (độ tin cậy, nhớ theo host, bảng
+  "Config đang dùng"): [Độ tin cậy, nhớ theo host, nút Chốt](https://github.com/anhnds/textify/issues/6).
 - Chạy lại detect mỗi lần SPA đổi URL (cùng chỗ `Sites.resolve` đang được gọi lại).
 
 ### 1.1 Bảng tín hiệu → trường config
@@ -132,7 +133,7 @@ Form nhiều ô (đăng nhập, bộ lọc, liên hệ) trở thành **wizard t�
 1. **`detect.js` đợt 1** **(đo, sửa)**: `type` (og:type + @type), `id`, `title`, `search.input` (DOM),
    `rel=next/prev`, breadcrumb, `meta`, `scope` (articleBody → khối nhỏ nhất chứa `h1`). SearchAction /
    OpenSearch nhớ theo host. Bản thử: [`auto-config/tools/detect.js`](auto-config/tools/detect.js), trung vị 6 ms.
-2. **`[s]` hiện nguồn auto + nút Chốt**.
+2. **`[s]` hiện nguồn auto + nút Ghim**.
 3. **Ô input nhiều mode**: `/` `?` `#` `:` trước; `>` khi có chỉ mục điều hướng.
 4. **Loại trang + preset**, gộp với renderer `list`.
 5. **Mode `@`** (form wizard) và trải phẳng tab / carousel.
