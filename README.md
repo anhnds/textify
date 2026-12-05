@@ -52,6 +52,8 @@ và chung một bộ theme / font / cỡ chữ.
 
 - Nút **📋 Copy** nằm trong panel bản chép lời, chỉ hiện khi video có nút "Hiện bản chép lời". Không tự copy
   vào clipboard, chỉ copy khi bấm nút.
+- Bản chép lời (hiện và copy) mỗi đoạn một dòng `0:13 câu…`; video có chương thì tên chương là một dòng riêng,
+  có dòng trống phía trước. Đọc được cả panel chép lời kiểu mới và kiểu cũ của YouTube.
 - Shorts mở bằng trình phát thường (`/watch?v=`) để có trang chi tiết.
 
 ## Trang khác (read mode)
