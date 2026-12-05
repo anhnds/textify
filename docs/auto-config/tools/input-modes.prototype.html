@@ -209,6 +209,8 @@ const COMMANDS = [
   { name: 'theme', arg: 'tên', desc: 'đổi theme', args: () => Object.keys(THEMES).map(k => [k, '']), run: a => setTheme(a) },
   { name: 'f', arg: 'mức', desc: 'mức khử nhiễu 1–3 (như phím [f])', args: () => Object.entries(F_LEVELS), run: a => setF(+a) },
   { name: 'config', desc: 'mở bảng config [s]', run: () => notice('[s] mở bảng config (JSON + nguồn auto)') },
+  { name: 'set', arg: 'input=kiểu', desc: 'đổi kiểu ô input (config input.style)', args: () => Object.entries(STYLES).map(([k, v]) => ['input=' + k, VNAMES[v]]),
+    run: a => { const v = STYLES[a.replace('input=', '')]; if (!v) return notice('input là cmdline, palette hoặc dock'); setTimeout(() => { S.variant = v; mount(); notice('input.style = ' + a.slice(6)); }); } },
   { name: 'top', desc: 'về đầu trang', run: () => { content.scrollTop = 0; } },
   { name: 'q', desc: 'thoát lớp phủ', run: () => notice('[esc] thoát lớp phủ') },
 ];
@@ -221,11 +223,12 @@ const PAGES = {
 /* ---------- trạng thái ---------- */
 const params = new URLSearchParams(location.search);
 const VARIANTS = ['A', 'B', 'C'];
-const VNAMES = { A: 'A · dòng lệnh, gợi ý nổi', B: 'B · bảng lệnh giữa màn hình', C: 'C · ngăn dock dưới đáy' };
+const VNAMES = { A: 'cmdline · dòng lệnh, gợi ý nổi', B: 'palette · bảng lệnh giữa màn hình', C: 'dock · ngăn dưới đáy' };
+const STYLES = { cmdline: 'A', palette: 'B', dock: 'C' };
 const S = {
   variant: VARIANTS.includes(params.get('variant')) ? params.get('variant') : 'A',
   page: PAGES[params.get('page')] ? params.get('page') : 'article',
-  mode: null, q: '', sel: 0, focused: false,
+  raw: '', mode: null, q: '', sel: 0, focused: false,
   findQ: '', findIdx: 0, filterQ: '', f: 1,
 };
 const page = () => PAGES[S.page];
@@ -233,14 +236,22 @@ const content = document.getElementById('content');
 const doc = document.getElementById('doc');
 
 const modes = () => [page().search && '/', '?', page().type === 'article' && '#', ':', '>'].filter(Boolean);
-const defaultMode = () => page().type === 'list' ? '?' : page().search ? '/' : '?';
+// Chốt: mode mặc định luôn là `?` (find trên bài, lọc trên list)
+const defaultMode = () => '?';
+// Chốt: ký tự đầu dòng chính là mode và nằm luôn trong ô. Dấu cách đầu dòng (hiện thành `·`) = chữ thường.
+const ESCAPE = '·';
+function parse(raw) {
+  if (raw[0] === ESCAPE) return [defaultMode(), raw.slice(1)];
+  if (modes().includes(raw[0])) return [raw[0], raw.slice(1)];
+  return [defaultMode(), raw];
+}
 const LABEL = { '/': 'search', '#': 'toc', ':': 'lệnh', '>': 'đi tới' };
 const label = m => m === '?' ? (page().type === 'list' ? 'lọc' : 'find') : LABEL[m];
 const HINT = {
   '/': () => S.q ? 'Enter: tìm trên site · ↑↓ chọn tìm gần đây' : 'Gõ từ khoá · ↑↓ chọn tìm gần đây',
   '?': () => page().type === 'list' ? 'Lọc item đang hiện · Enter: giữ bộ lọc' : 'Enter / n: khớp sau · N: khớp trước · ↑↓ chọn dòng',
   '#': () => 'Enter: nhảy tới heading',
-  ':': () => 'Enter: chạy · lệnh có tham số thì Enter để điền',
+  ':': () => 'Tab: hoàn tất · Enter: chạy',
   '>': () => 'Link trong menu, breadcrumb, phân trang, footer · Enter: mở',
 };
 
@@ -334,7 +345,7 @@ function results() {
   const q = S.q.trim();
   switch (S.mode) {
     case '/': {
-      const recent = rank(q, RECENT, x => x).map(r => ({ t: r, s: 'tìm gần đây', run: () => notice(`→ ${page().site}/search?q=${encodeURIComponent(r)}`),
+      const recent = rank(q, RECENT, x => x).map(r => ({ t: r, s: 'tìm gần đây', c: '/' + r, run: () => notice(`→ ${page().site}/search?q=${encodeURIComponent(r)}`),
         preview: `Tìm lại "${r}"\n\nGET https://${page().site}/search?q=${encodeURIComponent(r)}` }));
       if (!q) return recent;
       return [{ t: `Tìm “${q}” trên ${page().site}`, s: 'Enter', run: () => notice(`→ ${page().site}/search?q=${encodeURIComponent(q)}`),
@@ -351,22 +362,22 @@ function results() {
     }
     case '#':
       return rank(q, ARTICLE.map((b, i) => [b, i]).filter(([b]) => /^h[23]$/.test(b.t)), ([b]) => b.x).map(([b, i]) => ({
-        t: (b.t === 'h3' ? '  ' : '') + b.x, s: b.t === 'h3' ? '###' : '##', run: () => jumpBlock(i),
+        t: (b.t === 'h3' ? '  ' : '') + b.x, s: b.t === 'h3' ? '###' : '##', c: '#' + b.x, run: () => jumpBlock(i),
         preview: `${b.x}\n\n${(ARTICLE[i + 1] || {}).x || ''}` }));
     case ':': {
       const [name, ...rest] = q.split(/\s+/);
       const cmd = COMMANDS.find(c => c.name === name);
       if (cmd && cmd.args && /\s/.test(S.q)) {
         return rank(rest.join(' '), cmd.args(), ([a, d]) => a + ' ' + d).map(([a, d]) => ({
-          t: `:${cmd.name} ${a}`, s: d, run: () => cmd.run(a), preview: `:${cmd.name} ${a}\n\n${cmd.desc}${d ? '\n' + a + ': ' + d : ''}` }));
+          t: `:${cmd.name} ${a}`, s: d, c: `:${cmd.name} ${a}`, run: () => cmd.run(a), preview: `:${cmd.name} ${a}\n\n${cmd.desc}${d ? '\n' + a + ': ' + d : ''}` }));
       }
       return rank(name || '', COMMANDS, c => c.name).map(c => ({
-        t: ':' + c.name + (c.arg ? ` <${c.arg}>` : ''), s: c.desc,
-        run: () => { if (c.args) { setQuery(c.name + ' '); return 'keep'; } c.run(); },
+        t: ':' + c.name + (c.arg ? ` <${c.arg}>` : ''), s: c.desc, c: ':' + c.name + (c.args ? ' ' : ''),
+        run: () => { if (c.args) { setRaw(':' + c.name + ' '); return 'keep'; } c.run(); },
         preview: `:${c.name}${c.arg ? ' <' + c.arg + '>' : ''}\n\n${c.desc}` + (c.args ? '\n\nGiá trị:\n' + c.args().map(([a, d]) => `  ${a}  ${d}`).join('\n') : '') }));
     }
     case '>':
-      return rank(q, NAV, ([t]) => t).map(([t, url, where]) => ({ t, s: where, run: () => notice(`→ mở https://${page().site}${url}`),
+      return rank(q, NAV, ([t]) => t).map(([t, url, where]) => ({ t, s: where, c: '>' + t, run: () => notice(`→ mở https://${page().site}${url}`),
         preview: `${t}\nhttps://${page().site}${url}\n\nLấy từ: ${where}\n(chỉ mục điều hướng, mặc định không hiện trong nội dung)` }));
   }
   return [];
@@ -389,20 +400,16 @@ function count() {
 
 /* ---------- điều khiển ô input ---------- */
 let V; // biến thể đang dùng
-function setQuery(v) { S.q = v; V.input.value = v; S.sel = 0; update(); }
-function setMode(m) { S.mode = m; S.sel = 0; update(); }
+function syncRaw(v) { S.raw = v; [S.mode, S.q] = parse(v); }
+function setRaw(v) { V.input.value = v; syncRaw(v); S.sel = 0; update(); }
+// click tab / chip mode: thay ký tự đầu dòng, giữ phần chữ
+function setMode(m) { setRaw(m + S.q); V.input.focus(); }
 function focusMode(m) {
-  S.mode = m; S.q = ''; S.sel = 0;
-  V.input.value = '';
   S.focused = true;
-  update();
+  setRaw(m === defaultMode() ? '' : m);
   V.input.focus();
 }
 function blur() { V.input.blur(); }
-function cycle(dir) {
-  const ms = modes();
-  setMode(ms[(ms.indexOf(S.mode) + dir + ms.length) % ms.length]);
-}
 function runSelected() {
   const rs = results();
   if (S.mode === '?') {
@@ -423,29 +430,37 @@ function bindInput(input) {
   input.addEventListener('blur', () => {
     S.focused = false;
     if (S.mode === '?' && page().type === 'article' && S.q) S.findQ = S.q;
-    S.mode = defaultMode(); S.q = ''; input.value = ''; S.sel = 0;
+    input.value = ''; syncRaw(''); S.sel = 0;
     update();
   });
   input.addEventListener('input', () => {
-    const v = input.value;
-    if (S.q === '' && v.length === 1 && modes().includes(v)) { input.value = ''; setMode(v); return; }
-    S.q = v; S.sel = 0;
+    let v = input.value;
+    if (v[0] === ' ') { // dấu cách đầu dòng hiện thành `·` để người dùng thấy
+      const pos = input.selectionStart;
+      v = ESCAPE + v.slice(1);
+      input.value = v;
+      input.setSelectionRange(pos, pos);
+    }
+    syncRaw(v); S.sel = 0;
     if (S.mode === '?') S.findIdx = 0;
     update();
     if (S.mode === '?') scrollToCur();
   });
   input.addEventListener('keydown', e => {
     const rs = results();
-    if (e.key === 'Tab') { e.preventDefault(); cycle(e.shiftKey ? -1 : 1); }
+    if (e.key === 'Tab') { // hoàn tất theo dòng đang chọn (↑↓ để chọn)
+      e.preventDefault();
+      const c = rs[S.sel]?.c;
+      if (c && c !== S.raw) setRaw(c);
+    }
     else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { e.preventDefault(); S.sel = Math.min(S.sel + 1, Math.max(rs.length - 1, 0)); update(); }
     else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) { e.preventDefault(); S.sel = Math.max(S.sel - 1, 0); update(); }
     else if (e.key === 'Enter') { e.preventDefault(); runSelected(); }
     else if (e.key === 'Escape') {
       e.preventDefault();
-      if (S.mode !== defaultMode() || S.q) { S.q = ''; input.value = ''; S.findQ = ''; setMode(defaultMode()); }
+      if (S.raw) { S.findQ = ''; setRaw(''); }
       else blur();
     }
-    else if (e.key === 'Backspace' && input.value === '' && S.mode !== defaultMode()) { e.preventDefault(); setMode(defaultMode()); }
   });
 }
 function rowsHtml(rs) {
@@ -472,10 +487,10 @@ function variantA(bottom) {
   return {
     input: $('input'),
     update() {
-      $('.lbl').textContent = `${S.mode} ${label(S.mode)} ›`;
-      $('input').placeholder = S.focused ? '' : `gõ ${modes().join(' ')} để đổi mode`;
+      $('.lbl').textContent = `${label(S.mode)} ›`;
+      $('input').placeholder = `${modes().join(' ')} ở đầu dòng để đổi mode · dấu cách đầu dòng: chữ thường`;
       $('.A-bar .count').textContent = count();
-      $('.A-bar .hint').textContent = S.focused ? 'Tab mode · Esc thoát' : '';
+      $('.A-bar .hint').textContent = S.focused ? 'Tab hoàn tất · Esc thoát' : '';
       const rs = results();
       const showList = S.focused && (rs.length || S.mode === ':');
       pop.hidden = !showList;
@@ -512,13 +527,13 @@ function variantB(bottom, overlay) {
       wrap.hidden = !S.focused;
       if (!S.focused) return;
       tabs.innerHTML = modes().map(m => `<button data-m="${esc(m)}" class="${m === S.mode ? 'on' : ''}">${esc(m)} ${label(m)}${m === defaultMode() ? ' •' : ''}</button>`).join('');
-      $('.B-in .lbl').textContent = S.mode;
+      $('.B-in .lbl').textContent = label(S.mode) + ' ›';
       S.focused && ($('input').placeholder = { '/': 'tìm trên ' + page().site, '?': page().type === 'list' ? 'lọc item' : 'tìm trong trang', '#': 'heading', ':': 'lệnh', '>': 'link điều hướng' }[S.mode]);
       const rs = results();
       const c = count();
       ul.innerHTML = rs.length ? rowsHtml(rs.slice(0, 50)) : `<div class="empty">${c || (S.q ? 'không có gì khớp' : HINT[S.mode]())}</div>`;
       keepSelVisible(ul);
-      $('.B-foot').textContent = HINT[S.mode]() + ' · Tab: mode · Esc: thoát' + (c ? ' · ' + c : '');
+      $('.B-foot').textContent = HINT[S.mode]() + ' · Tab: hoàn tất · Esc: thoát' + (c ? ' · ' + c : '');
     },
   };
 }
@@ -553,7 +568,7 @@ function variantC(bottom) {
 
 /* ---------- ghép ---------- */
 function renderState() {
-  const st = { variant: S.variant, page: S.page, mode: `${S.mode} (${label(S.mode)})`, default: defaultMode(), q: S.q, sel: S.sel,
+  const st = { style: Object.keys(STYLES).find(k => STYLES[k] === S.variant), page: S.page, raw: S.raw, mode: `${S.mode} (${label(S.mode)})`, default: defaultMode(), q: S.q, sel: S.sel,
     results: results().length, focused: S.focused, findQ: S.findQ, filterQ: S.filterQ, f: S.f };
   document.getElementById('protoState').textContent = Object.entries(st).map(([k, v]) => `${k.padEnd(8)} ${JSON.stringify(v)}`).join('\n');
 }
@@ -561,7 +576,7 @@ function update() { renderContent(); V.update(); renderState(); }
 function mount() {
   const bottom = document.getElementById('bottom'), overlay = document.getElementById('overlay');
   bottom.innerHTML = ''; overlay.innerHTML = '';
-  S.mode = defaultMode(); S.q = ''; S.sel = 0; S.focused = false; S.findQ = ''; S.filterQ = '';
+  syncRaw(''); S.sel = 0; S.focused = false; S.findQ = ''; S.filterQ = '';
   V = { A: variantA, B: variantB, C: variantC }[S.variant](bottom, overlay);
   bindInput(V.input);
   document.getElementById('vname').textContent = VNAMES[S.variant];
