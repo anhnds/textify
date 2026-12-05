@@ -94,9 +94,28 @@
   const TRANSCRIPT_SECTION = 'ytd-video-description-transcript-section-renderer';
   const BUTTON_SELECTOR = '#button-container #primary-button button';
   const TRANSCRIPT_LABEL = /transcript|chép lời/i;
-  const PANEL_SELECTORS = [
-    'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-searchable-transcript"] #content',
-    '#panels > ytd-engagement-panel-section-list-renderer:nth-child(5) #content',
+  // Panel bản chép lời: YouTube có hai kiểu (đang chuyển dần sang kiểu mới, người dùng có thể
+  // gặp kiểu nào cũng được) -> đọc từng đoạn theo selector, không dùng innerText (innerText của
+  // panel mới lẫn ô "Search transcript" và mốc lặp hai lần "0:13" / "13 seconds").
+  // Mỗi kiểu: panel chứa các tiêu đề chương (chapter) xen giữa các đoạn (segment), theo thứ tự.
+  const TRANSCRIPT_PANELS = [
+    {
+      // kiểu mới (view-model). Panel hiện ra không có target-id; panel có
+      // target-id="PAmodern_transcript_view" là bản ẩn chỉ có spinner.
+      panel: 'ytd-engagement-panel-section-list-renderer:has(yt-section-list-renderer[data-target-id="PAmodern_transcript_view"])',
+      chapter: 'yt-item-section-renderer #header h3.ytwTimelineChapterViewModelTitle',
+      segment: 'transcript-segment-view-model',
+      time: '.ytwTranscriptSegmentViewModelTimestamp',
+      text: 'span.ytAttributedStringHost',
+    },
+    {
+      // kiểu cũ
+      panel: 'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-searchable-transcript"]',
+      chapter: 'ytd-transcript-section-header-renderer',
+      segment: 'ytd-transcript-segment-renderer',
+      time: '.segment-timestamp',
+      text: '.segment-text',
+    },
   ];
   const PLAYLIST = 'ytd-playlist-panel-renderer#playlist';
   const PLAYLIST_ITEM = 'ytd-playlist-panel-video-renderer';
@@ -285,17 +304,63 @@
       .find(button => !isDisabled(button) && TRANSCRIPT_LABEL.test(labelOf(button))) || null;
   };
 
+  // "1:56:13" / "0:13" -> giây; sai định dạng -> null
+  const parseTimestamp = value => {
+    const parts = clean(value).split(':');
+    if (parts.length < 2 || parts.length > 3 || !parts.every(part => /^\d+$/.test(part))) return null;
+    return parts.reduce((total, part) => total * 60 + Number(part), 0);
+  };
+
+  // Các đoạn của một panel: [{ seconds, time, text, chapter }] theo thứ tự trên trang.
+  // seconds: mốc bắt đầu (YouTube không cho mốc kết thúc -> lấy mốc của đoạn sau).
+  const segmentsOf = (panel, kind) => {
+    const segments = [];
+    let chapter = '';
+    for (const element of $$(kind.chapter + ',' + kind.segment, panel)) {
+      if (element.matches(kind.chapter)) {
+        chapter = clean(element.textContent);
+        continue;
+      }
+      const time = clean($(kind.time, element)?.textContent);
+      const text = clean($(kind.text, element)?.textContent);
+      if (text) segments.push({ seconds: parseTimestamp(time), time, text, chapter });
+    }
+    return segments;
+  };
+
+  // { found: có panel không, segments } — panel đầu tiên (mới trước, cũ sau) có đoạn
+  const readSegments = () => {
+    let found = false;
+    for (const kind of TRANSCRIPT_PANELS) {
+      for (const panel of $$(kind.panel)) {
+        found = true;
+        const segments = segmentsOf(panel, kind);
+        if (segments.length) return { found, segments };
+      }
+    }
+    return { found, segments: [] };
+  };
+
+  // Chữ để hiện / copy: mỗi đoạn một dòng "0:13 câu…"; tiêu đề chương một dòng riêng,
+  // có dòng trống phía trước
+  const formatSegments = segments => {
+    const lines = [];
+    let chapter = '';
+    for (const segment of segments) {
+      if (segment.chapter && segment.chapter !== chapter) {
+        chapter = segment.chapter;
+        if (lines.length) lines.push('');
+        lines.push(chapter);
+      }
+      lines.push(segment.time ? segment.time + ' ' + segment.text : segment.text);
+    }
+    return lines.join('\n');
+  };
+
   // { found: có phần tử panel không, text }
   const readPanel = () => {
-    let found = false;
-    for (const selector of PANEL_SELECTORS) {
-      const element = $(selector);
-      if (!element) continue;
-      found = true;
-      const text = (element.innerText ?? element.textContent ?? '').trim();
-      if (text) return { found, text };
-    }
-    return { found, text: '' };
+    const { found, segments } = readSegments();
+    return { found, text: formatSegments(segments) };
   };
 
   // Trạng thái cuối cùng của panel khi hết giờ -> thông báo chính xác cho người dùng
