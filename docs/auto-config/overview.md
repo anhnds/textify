@@ -42,12 +42,14 @@ trải phẳng tab / accordion, preset theo loại trang.
    (`search`, `nav` selector, `id`) mới gộp vào chuỗi config?
 3. **Độ tin cậy `thấp` có tự áp dụng không?** Doc nói không (chỉ gợi ý trong `[s]`). Nhưng "khối quanh `h1`" là
    `thấp` mà lại là nguồn duy nhất cứu Viblo / CafeF.
+   → Đã quyết ở [Độ tin cậy, nhớ theo host, nút Chốt](https://github.com/anhnds/textify/issues/6): `cao` + `vừa` tự áp dụng, `thấp` chỉ gợi ý.
 4. **Nhớ theo host** (`search.url` thấy ở trang chủ dùng cho cả site): lưu ở đâu, hết hạn khi nào, có lẫn với
    config người dùng không? Khác gì nút **Chốt**?
+   → Đã quyết ở [Độ tin cậy, nhớ theo host, nút Chốt](https://github.com/anhnds/textify/issues/6); nút đổi tên thành **Ghim**.
 5. **Preset theo loại trang**: làm những loại nào trước? `article` + `list` chắc chắn; `product`, `recipe`, `faq`,
    `video` có đáng không khi `faq` / `howto` đã bị Google bỏ?
 6. **Ô input nhiều mode** (`/ ? > # : @`) có thuộc C-auto không, hay là thay đổi T độc lập, làm trước / sau?
-7. **Thứ tự lộ trình**: detect đợt 1 → `[s]` hiện nguồn + Chốt → input nhiều mode → preset → form wizard. Có nên
+7. **Thứ tự lộ trình**: detect đợt 1 → `[s]` hiện nguồn + Ghim → input nhiều mode → preset → form wizard. Có nên
    đưa renderer `list` (site-config bước 5) lên trước vì nhiều trang VN đo được là `list`?
 8. **Đo chất lượng thế nào?** Hiện chưa có "đáp án đúng" cho `scope`; chỉ so với `findArticle`. Có cần bộ trang
    có nhãn tay (golden) và chạy `probe.js` như test hồi quy?
@@ -56,6 +58,6 @@ trải phẳng tab / accordion, preset theo loại trang.
 
 - **C-auto**: config suy tự động từ tín hiệu trang, tầng thấp nhất trong chuỗi gộp.
 - **provenance**: nguồn + độ tin cậy (`cao` / `vừa` / `thấp`) của từng trường auto.
-- **Chốt**: chép giá trị auto sang config người dùng.
+- **Ghim** (trước gọi là Chốt): chép giá trị auto sang config người dùng.
 - **tín hiệu**: thứ đọc được trên trang (JSON-LD, microdata, meta OG, ARIA, thẻ ngữ nghĩa, rel link).
 - **preset**: renderer + tray mặc định theo `type`.
