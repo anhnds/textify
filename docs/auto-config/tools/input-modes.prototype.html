@@ -1,0 +1,610 @@
+<title>Ô input nhiều mode</title>
+<!--
+  PROTOTYPE, vứt đi được. Ticket "Ô input nhiều mode" (anhnds/textify#3).
+  Ba biến thể của ô input một dòng nhiều mode (thiết kế: docs/auto-config.md § 3),
+  đổi bằng ?variant=A|B|C hoặc ← →; loại trang bằng ?page=article|list|nosearch.
+  A: dòng lệnh kiểu Vim, gợi ý nổi lên trên ô.  B: bảng lệnh (palette) giữa màn hình.
+  C: ngăn chia đôi, dock dưới đáy, có cột xem trước.
+  Mở thẳng file trong trình duyệt, không cần build. Dữ liệu là mẫu, không gọi mạng.
+-->
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #000000; --fg: #eeeeee; --muted: #8a8a8a; --border: #333333;
+    --surface: #1c1c1c; --accent: #3fb950; --link: #58a6ff; --warn: #f0883e;
+    --mark: rgba(240, 200, 60, .28); --mark-cur: rgba(240, 160, 40, .75);
+    --proto-bg: #ffd84d; --proto-fg: #1a1400;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  html, body { height: 100%; }
+  body { background: var(--bg); color: var(--fg); font: 14px/1.55 var(--mono); }
+  button { font: inherit; }
+  #app { height: 100%; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+
+  /* thanh đầu, giống .tx-head */
+  .head { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border);
+    color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; }
+  .head .prompt { color: var(--accent); font-weight: bold; }
+  .head .grow { flex: 1; }
+  .head .notice { color: var(--warn); overflow: hidden; text-overflow: ellipsis; }
+  .head .k { color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
+
+  /* nội dung */
+  #content { flex: 1 1 0; min-height: 0; overflow: auto; padding: 20px 16px 32px; }
+  .doc { max-width: 74ch; margin: 0 auto; }
+  .doc h1 { font-size: 18px; color: var(--accent); margin: 0 0 4px; text-wrap: balance; }
+  .doc h2 { font-size: 15px; color: var(--accent); margin: 22px 0 6px; }
+  .doc h2::before { content: '## '; color: var(--muted); }
+  .doc h3 { font-size: 14px; color: var(--accent); margin: 16px 0 4px; }
+  .doc h3::before { content: '### '; color: var(--muted); }
+  .doc p { margin: 0 0 10px; }
+  .doc .meta { color: var(--muted); font-size: 12px; margin-bottom: 14px; }
+  .doc .navline { color: var(--muted); font-size: 12px; border: 1px dashed var(--border); padding: 4px 8px; margin: 10px 0; }
+  .doc .navline a { color: var(--link); text-decoration: none; }
+  .doc mark { background: var(--mark); color: inherit; border-radius: 2px; }
+  .doc mark.cur { background: var(--mark-cur); color: #000; }
+  .doc .item { display: grid; grid-template-columns: 3ch 1fr; gap: 0 8px; margin-bottom: 8px; }
+  .doc .item .n { color: var(--muted); text-align: right; }
+  .doc .item a { color: var(--link); text-decoration: none; }
+  .doc .item small { grid-column: 2; color: var(--muted); font-size: 12px; }
+  .doc .flash { outline: 1px solid var(--accent); outline-offset: 3px; }
+
+  /* phần dùng chung của ô input */
+  .tx-input { flex: 1; min-width: 0; font: 13px/1.4 var(--mono); color: var(--fg); background: var(--surface);
+    border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; }
+  .tx-input:focus { outline: 1px solid var(--link); outline-offset: 1px; }
+  .rows { list-style: none; margin: 0; padding: 0; }
+  .rows li { display: flex; gap: 12px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+  .rows li .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+  .rows li .s { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+  .rows li.sel { background: var(--surface); box-shadow: inset 2px 0 0 var(--accent); }
+  .rows li.sel .t { color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; }
+  .count { color: var(--warn); font-size: 12px; white-space: nowrap; }
+  .lbl { color: var(--accent); font-weight: bold; white-space: nowrap; font-size: 13px; }
+  .empty { color: var(--muted); padding: 6px 10px; font-size: 12px; }
+
+  /* ===== A: dòng lệnh, gợi ý nổi ===== */
+  .A-bottom { position: relative; }
+  .A-pop { position: absolute; left: 16px; right: 16px; bottom: 100%; margin-bottom: 4px; max-height: 50vh; overflow: auto;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 4px 4px 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,.5); }
+  .A-pop .hint { padding: 4px 10px; border-bottom: 1px solid var(--border); display: block; }
+  .A-bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--border); }
+  .A-bar .tx-input { background: transparent; border-color: transparent; padding-left: 0; }
+  .A-bar .tx-input:focus { outline: none; }
+  .A-bar .hint { white-space: nowrap; }
+
+  /* ===== B: bảng lệnh giữa màn hình ===== */
+  .B-status { display: flex; align-items: center; gap: 14px; padding: 6px 16px; border-top: 1px solid var(--border);
+    font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .B-status .chip { all: unset; cursor: pointer; color: var(--fg); }
+  .B-status .chip b { color: var(--accent); }
+  .B-status .chip:hover { text-decoration: underline; }
+  .B-status .grow { flex: 1; }
+  .B-scrim { position: absolute; inset: 0; background: rgba(0,0,0,.55); }
+  .B-pal { position: absolute; left: 50%; top: 14%; transform: translateX(-50%); width: min(640px, calc(100% - 32px));
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 16px 48px rgba(0,0,0,.6);
+    display: flex; flex-direction: column; max-height: 70%; }
+  .B-tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .B-tabs button { all: unset; cursor: pointer; padding: 4px 10px; font-size: 12px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+  .B-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .B-in { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+  .B-in .tx-input { font-size: 15px; padding: 7px 10px; }
+  .B-pal .rows { overflow: auto; flex: 1; padding-bottom: 6px; }
+  .B-pal .rows li { padding: 5px 14px; }
+  .B-foot { border-top: 1px solid var(--border); padding: 5px 12px; }
+
+  /* ===== C: ngăn dock dưới đáy ===== */
+  .C-pane { height: 38vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-top: 1px solid var(--border); }
+  .C-pane .left { overflow: auto; border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+  .C-pane .left .hint { padding: 4px 10px; border-bottom: 1px solid var(--border); }
+  .C-pane .right { overflow: auto; padding: 10px 14px; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+  .C-pane .right b { color: var(--fg); font-weight: normal; }
+  .C-bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--border); }
+  .C-tabs { display: flex; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; flex-shrink: 0; }
+  .C-tabs button { all: unset; cursor: pointer; padding: 4px 8px; font-size: 12px; color: var(--muted); border-right: 1px solid var(--border); }
+  .C-tabs button:last-child { border-right: 0; }
+  .C-tabs button.on { background: var(--accent); color: var(--bg); }
+  .C-tabs button.def::after { content: '•'; margin-left: 3px; }
+  @media (max-width: 560px) { .C-pane { grid-template-columns: 1fr; } .C-pane .right { display: none; } .C-tabs .w { display: none; } }
+
+  /* ===== thanh prototype (không thuộc thiết kế) ===== */
+  #proto { position: fixed; top: 44px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 8px;
+    background: var(--proto-bg); color: var(--proto-fg); border-radius: 999px; padding: 4px 6px; font: 12px/1.3 system-ui, sans-serif;
+    box-shadow: 0 4px 16px rgba(0,0,0,.5); white-space: nowrap; max-width: calc(100% - 24px); }
+  #proto button { all: unset; cursor: pointer; padding: 3px 9px; border-radius: 999px; font-weight: 600; }
+  #proto button:hover, #proto button:focus-visible { background: rgba(0,0,0,.12); }
+  #proto select { font: inherit; background: transparent; border: 1px solid rgba(0,0,0,.3); border-radius: 999px; padding: 2px 6px; color: inherit; }
+  #protoState { position: fixed; top: 76px; right: 12px; z-index: 20; font: 11px/1.45 var(--mono); color: var(--proto-fg); background: var(--proto-bg);
+    opacity: .9; border-radius: 6px; padding: 6px 8px; white-space: pre; pointer-events: none; }
+  @media (max-width: 700px) { #protoState { display: none; } }
+  @media (prefers-reduced-motion: no-preference) { .doc .flash { transition: outline-color .6s; } }
+</style>
+
+<div id="app">
+  <div class="head">
+    <span class="prompt">textify:~$</span><span id="site"></span><span id="ptype"></span>
+    <span class="notice" id="notice"></span><span class="grow"></span>
+    <span><span class="k">[f]</span> lọc</span><span><span class="k">[s]</span> config</span><span><span class="k">[esc]</span> thoát</span>
+  </div>
+  <div id="content"><div class="doc" id="doc"></div></div>
+  <div id="bottom"></div>
+  <div id="overlay"></div>
+</div>
+
+<div id="proto" aria-label="Thanh prototype">
+  <button id="prev" title="Biến thể trước (←)">‹</button>
+  <span id="vname"></span>
+  <button id="next" title="Biến thể sau (→)">›</button>
+  <select id="pagesel" aria-label="Loại trang">
+    <option value="article">bài, có search</option>
+    <option value="list">list, có search</option>
+    <option value="nosearch">bài, không search</option>
+  </select>
+</div>
+<div id="protoState"></div>
+
+<script>
+/* ---------- dữ liệu mẫu ---------- */
+const ARTICLE = [
+  { t: 'h1', x: 'How Tokio schedules your async tasks' },
+  { t: 'meta', x: 'Jane Park · 2026-11-28 · 9 phút đọc · #rust #async' },
+  { t: 'p', x: 'Every async Rust program needs a runtime to poll its futures. Tokio is the most common choice, and its scheduler decides which task runs next, on which thread, and for how long.' },
+  { t: 'h2', x: 'Why a runtime at all?' },
+  { t: 'p', x: 'A future does nothing until something polls it. The runtime owns the event loop, the timer wheel that drives every timeout, and the I/O driver that wakes a task when its socket is ready.' },
+  { t: 'h2', x: 'The work-stealing scheduler' },
+  { t: 'p', x: 'Each worker thread keeps a local run queue. When a worker runs out of tasks it steals half of another worker\'s queue, which keeps all cores busy without a global lock.' },
+  { t: 'h3', x: 'The LIFO slot' },
+  { t: 'p', x: 'A task woken by the running task goes into a LIFO slot and runs next. This keeps message-passing pairs hot in cache, but a task that never yields can starve its neighbours.' },
+  { t: 'h2', x: 'Cooperative budgeting' },
+  { t: 'p', x: 'Tokio gives each task a budget of 128 operations per poll. When the budget runs out, resources return Pending even if they are ready, so the task yields back to the scheduler.' },
+  { t: 'h2', x: 'Blocking inside async code' },
+  { t: 'p', x: 'Calling a blocking function on a worker thread stalls every task queued behind it. Move it to spawn_blocking, or wrap slow calls in a timeout so one bad request cannot freeze the service.' },
+  { t: 'h3', x: 'Spotting a blocked worker' },
+  { t: 'p', x: 'tokio-console shows tasks with long poll times. A task polled for more than a few milliseconds is a strong hint that something inside it blocks.' },
+  { t: 'h2', x: 'Takeaways' },
+  { t: 'p', x: 'Yield often, keep blocking work off the workers, and put a timeout on anything that talks to the network. The scheduler is fair only if your tasks cooperate.' },
+];
+const LIST = [
+  ['Rust 1.92 stabilises async closures in traits', 'blog.rust-lang.org', 412, 133],
+  ['Kubernetes 1.35: what changed in the scheduler', 'thenewstack.io', 288, 61],
+  ['Why we moved our build cache to S3 Express', 'engineering.example.dev', 196, 88],
+  ['Postgres 18 async I/O, benchmarked', 'thenewstack.io', 541, 210],
+  ['WebAssembly components are finally usable', 'bytecodealliance.org', 302, 97],
+  ['A gentle guide to eBPF for app developers', 'thenewstack.io', 174, 22],
+  ['The hidden cost of feature flags', 'martinfowler.com', 233, 140],
+  ['Zig 0.15 ships an incremental compiler', 'ziglang.org', 389, 175],
+  ['OpenTelemetry for the rest of us', 'thenewstack.io', 121, 19],
+  ['Deno 3 drops the permission prompt', 'deno.com', 267, 302],
+  ['How Discord stores trillions of messages, 2026 edition', 'discord.com', 655, 241],
+  ['Platform teams are the new ops teams', 'thenewstack.io', 98, 64],
+];
+const NAV = [
+  ['Home', '/', 'menu'], ['Blog', '/blog/', 'menu'], ['Podcasts', '/podcasts/', 'menu'], ['Newsletter', '/newsletter/', 'menu'],
+  ['Events', '/events/', 'menu'], ['Sign in', '/login', 'menu'], ['Rust', '/tag/rust/', 'breadcrumb'],
+  ['‹ Bài trước: Pinning, explained without tears', '/pinning-explained/', 'phân trang (rel=prev)'],
+  ['Bài sau ›: The async drop RFC', '/async-drop-rfc/', 'phân trang (rel=next)'],
+  ['Async Rust in production: 5 lessons', '/async-rust-lessons/', 'liên quan'],
+  ['Tag: async', '/tag/async/', 'thẻ'], ['About', '/about/', 'footer'], ['Careers', '/careers/', 'footer'],
+  ['RSS', '/feed/', 'footer'], ['Privacy policy', '/privacy/', 'footer'], ['Terms of use', '/terms/', 'footer'],
+];
+const RECENT = ['rust async', 'kubernetes scheduler', 'wasm components', 'postgres 18'];
+const THEMES = {
+  default: { bg: '#000000', fg: '#eeeeee', muted: '#8a8a8a', border: '#333333', surface: '#1c1c1c', accent: '#3fb950', link: '#58a6ff' },
+  nord: { bg: '#2e3440', fg: '#d8dee9', muted: '#8892a6', border: '#3b4252', surface: '#3b4252', accent: '#88c0d0', link: '#81a1c1' },
+  gruvbox: { bg: '#282828', fg: '#ebdbb2', muted: '#a89984', border: '#3c3836', surface: '#3c3836', accent: '#fabd2f', link: '#83a598' },
+  dracula: { bg: '#282a36', fg: '#f8f8f2', muted: '#8b93c4', border: '#44475a', surface: '#343746', accent: '#bd93f9', link: '#8be9fd' },
+  paper: { bg: '#f7f4ed', fg: '#1f1f1f', muted: '#8a857b', border: '#d8d2c4', surface: '#efeae0', accent: '#111111', link: '#1a5fb4' },
+};
+const PICK_FIELDS = [
+  ['search.input', 'ô search của trang'], ['search.submit', 'nút gửi search'], ['nav.next', 'link trang sau'], ['nav.prev', 'link trang trước'],
+  ['scope', 'vùng đọc'], ['hide', 'khối cần ẩn'], ['list.item', 'một item của list'], ['actions', 'nút thao tác (like, share…)'],
+];
+const F_LEVELS = { 1: 'nội dung', 2: 'nội dung + điều hướng gọn', 3: 'toàn trang' };
+const COMMANDS = [
+  { name: 'pick', arg: 'trường', desc: 'gắn custom selector: click phần tử trên trang gốc', args: () => PICK_FIELDS,
+    run: a => notice(`:pick ${a}: click phần tử trên trang gốc để gắn (Esc huỷ)`) },
+  { name: 'next', desc: 'trang sau (rel=next / nav.next)', run: () => notice('→ trang sau: The async drop RFC') },
+  { name: 'prev', desc: 'trang trước', run: () => notice('→ trang trước: Pinning, explained without tears') },
+  { name: 'theme', arg: 'tên', desc: 'đổi theme', args: () => Object.keys(THEMES).map(k => [k, '']), run: a => setTheme(a) },
+  { name: 'f', arg: 'mức', desc: 'mức khử nhiễu 1–3 (như phím [f])', args: () => Object.entries(F_LEVELS), run: a => setF(+a) },
+  { name: 'config', desc: 'mở bảng config [s]', run: () => notice('[s] mở bảng config (JSON + nguồn auto)') },
+  { name: 'set', arg: 'input=kiểu', desc: 'đổi kiểu ô input (config input.style)', args: () => Object.entries(STYLES).map(([k, v]) => ['input=' + k, VNAMES[v]]),
+    run: a => { const v = STYLES[a.replace('input=', '')]; if (!v) return notice('input là cmdline, palette hoặc dock'); setTimeout(() => { S.variant = v; mount(); notice('input.style = ' + a.slice(6)); }); } },
+  { name: 'top', desc: 'về đầu trang', run: () => { content.scrollTop = 0; } },
+  { name: 'q', desc: 'thoát lớp phủ', run: () => notice('[esc] thoát lớp phủ') },
+];
+const PAGES = {
+  article: { site: 'thenewstack.io', type: 'article', search: true },
+  list: { site: 'thenewstack.io', type: 'list', search: true },
+  nosearch: { site: 'fasterthanli.me', type: 'article', search: false },
+};
+
+/* ---------- trạng thái ---------- */
+const params = new URLSearchParams(location.search);
+const VARIANTS = ['A', 'B', 'C'];
+const VNAMES = { A: 'cmdline · dòng lệnh, gợi ý nổi', B: 'palette · bảng lệnh giữa màn hình', C: 'dock · ngăn dưới đáy' };
+const STYLES = { cmdline: 'A', palette: 'B', dock: 'C' };
+const S = {
+  variant: VARIANTS.includes(params.get('variant')) ? params.get('variant') : 'A',
+  page: PAGES[params.get('page')] ? params.get('page') : 'article',
+  raw: '', mode: null, q: '', sel: 0, focused: false,
+  findQ: '', findIdx: 0, filterQ: '', f: 1,
+};
+const page = () => PAGES[S.page];
+const content = document.getElementById('content');
+const doc = document.getElementById('doc');
+
+const modes = () => [page().search && '/', '?', page().type === 'article' && '#', ':', '>'].filter(Boolean);
+// Chốt: mode mặc định luôn là `?` (find trên bài, lọc trên list)
+const defaultMode = () => '?';
+// Chốt: ký tự đầu dòng chính là mode và nằm luôn trong ô. Dấu cách đầu dòng (hiện thành `·`) = chữ thường.
+const ESCAPE = '·';
+function parse(raw) {
+  if (raw[0] === ESCAPE) return [defaultMode(), raw.slice(1)];
+  if (modes().includes(raw[0])) return [raw[0], raw.slice(1)];
+  return [defaultMode(), raw];
+}
+const LABEL = { '/': 'search', '#': 'toc', ':': 'lệnh', '>': 'đi tới' };
+const label = m => m === '?' ? (page().type === 'list' ? 'lọc' : 'find') : LABEL[m];
+const HINT = {
+  '/': () => S.q ? 'Enter: tìm trên site · ↑↓ chọn tìm gần đây' : 'Gõ từ khoá · ↑↓ chọn tìm gần đây',
+  '?': () => page().type === 'list' ? 'Lọc item đang hiện · Enter: giữ bộ lọc' : 'Enter / n: khớp sau · N: khớp trước · ↑↓ chọn dòng',
+  '#': () => 'Enter: nhảy tới heading',
+  ':': () => 'Tab: hoàn tất · Enter: chạy',
+  '>': () => 'Link trong menu, breadcrumb, phân trang, footer · Enter: mở',
+};
+
+/* ---------- tiện ích ---------- */
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fuzzy = (q, s) => {
+  if (!q) return 1;
+  q = q.toLowerCase(); s = s.toLowerCase();
+  const i = s.indexOf(q);
+  if (i >= 0) return i === 0 ? 3 : 2;
+  let j = 0;
+  for (const c of s) if (c === q[j]) j++;
+  return j === q.length ? 1 : 0;
+};
+const rank = (q, list, key) => list.map(x => [fuzzy(q, key(x)), x]).filter(([n]) => n).sort((a, b) => b[0] - a[0]).map(([, x]) => x);
+let noticeTimer;
+function notice(msg) {
+  const n = document.getElementById('notice');
+  n.textContent = msg;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { n.textContent = ''; }, 3500);
+}
+function setTheme(name) {
+  const t = THEMES[name];
+  if (!t) return notice('không có theme ' + name);
+  Object.entries(t).forEach(([k, v]) => document.documentElement.style.setProperty('--' + k, v));
+  document.documentElement.style.colorScheme = name === 'paper' ? 'light' : 'dark';
+  notice('theme: ' + name);
+}
+function setF(n) {
+  if (!F_LEVELS[n]) return notice('mức f là 1, 2 hoặc 3');
+  S.f = n;
+  notice(`[f] mức ${n}: ${F_LEVELS[n]}`);
+}
+const sectionOf = i => { for (let k = i; k >= 0; k--) if (/^h[23]$/.test(ARTICLE[k].t)) return '§ ' + ARTICLE[k].x; return '§ đầu bài'; };
+
+/* ---------- nội dung ---------- */
+function hl(text, q) {
+  if (!q) return esc(text);
+  const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  return esc(text).replace(new RegExp(esc(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`);
+}
+const liveFind = () => (S.focused && S.mode === '?' ? S.q : S.findQ);
+const liveFilter = () => (S.focused && S.mode === '?' ? S.q : S.filterQ);
+function navLine(kind) {
+  if (kind === 'crumb') return '<div class="navline"><a>Home</a> › <a>Blog</a> › <a>Rust</a> &nbsp;·&nbsp; <a>‹ Pinning, explained</a> · <a>The async drop RFC ›</a></div>';
+  if (kind === 'menu') return '<div class="navline">menu: <a>Home</a> · <a>Blog</a> · <a>Podcasts</a> · <a>Newsletter</a> · <a>Events</a> · <a>Sign in</a></div>';
+  return '<div class="navline">footer: <a>About</a> · <a>Careers</a> · <a>RSS</a> · <a>Privacy policy</a> · <a>Terms of use</a></div>';
+}
+function renderContent() {
+  let html = S.f >= 3 ? navLine('menu') : '';
+  if (page().type === 'article') {
+    const q = liveFind();
+    ARTICLE.forEach((b, i) => {
+      const tag = b.t === 'meta' ? 'div class="meta"' : b.t;
+      html += `<${tag} data-i="${i}">${hl(b.x, q)}</${b.t === 'meta' ? 'div' : b.t}>`;
+      if (b.t === 'meta' && S.f >= 2) html += navLine('crumb');
+    });
+  } else {
+    const q = liveFilter();
+    html += '<h1>Latest · thenewstack.io</h1><div class="meta">trang 1 · 12 bài</div>';
+    LIST.forEach(([t, site, pts, cm], i) => {
+      if (q && !fuzzy(q, t + ' ' + site)) return;
+      html += `<div class="item" data-i="${i}"><span class="n">${i + 1}.</span><a>${hl(t, q)}</a><small>${site} · ${pts} điểm · ${cm} bình luận</small></div>`;
+    });
+    if (S.f >= 2) html += navLine('crumb');
+  }
+  if (S.f >= 3) html += navLine('footer');
+  doc.innerHTML = html;
+  const marks = doc.querySelectorAll('mark');
+  if (marks.length) {
+    S.findIdx = ((S.findIdx % marks.length) + marks.length) % marks.length;
+    marks[S.findIdx].classList.add('cur');
+  }
+}
+const markCount = () => doc.querySelectorAll('mark').length;
+function scrollToCur() {
+  const cur = doc.querySelector('mark.cur');
+  if (cur) cur.scrollIntoView({ block: 'center' });
+}
+function jumpBlock(i) {
+  const el = doc.querySelector(`[data-i="${i}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: 'start' });
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 700);
+}
+
+/* ---------- kết quả theo mode ---------- */
+function results() {
+  const q = S.q.trim();
+  switch (S.mode) {
+    case '/': {
+      const recent = rank(q, RECENT, x => x).map(r => ({ t: r, s: 'tìm gần đây', c: '/' + r, run: () => notice(`→ ${page().site}/search?q=${encodeURIComponent(r)}`),
+        preview: `Tìm lại "${r}"\n\nGET https://${page().site}/search?q=${encodeURIComponent(r)}` }));
+      if (!q) return recent;
+      return [{ t: `Tìm “${q}” trên ${page().site}`, s: 'Enter', run: () => notice(`→ ${page().site}/search?q=${encodeURIComponent(q)}`),
+        preview: `Nguồn: search từ config\n(input của trang → submit; không chuyển trang thì dùng search.url)\n\nGET https://${page().site}/search?q=${encodeURIComponent(q)}` },
+        ...recent.filter(r => r.t !== q)];
+    }
+    case '?': {
+      if (page().type === 'list' || !q) return [];
+      return ARTICLE.map((b, i) => [b, i]).filter(([b]) => b.x.toLowerCase().includes(q.toLowerCase())).map(([b, i]) => {
+        const at = b.x.toLowerCase().indexOf(q.toLowerCase());
+        const snip = (at > 30 ? '…' : '') + b.x.slice(Math.max(0, at - 30), at + q.length + 50);
+        return { t: snip, s: sectionOf(i), block: i, run: () => { gotoMatchIn(i); return 'keep'; }, preview: b.x };
+      });
+    }
+    case '#':
+      return rank(q, ARTICLE.map((b, i) => [b, i]).filter(([b]) => /^h[23]$/.test(b.t)), ([b]) => b.x).map(([b, i]) => ({
+        t: (b.t === 'h3' ? '  ' : '') + b.x, s: b.t === 'h3' ? '###' : '##', c: '#' + b.x, run: () => jumpBlock(i),
+        preview: `${b.x}\n\n${(ARTICLE[i + 1] || {}).x || ''}` }));
+    case ':': {
+      const [name, ...rest] = q.split(/\s+/);
+      const cmd = COMMANDS.find(c => c.name === name);
+      if (cmd && cmd.args && /\s/.test(S.q)) {
+        return rank(rest.join(' '), cmd.args(), ([a, d]) => a + ' ' + d).map(([a, d]) => ({
+          t: `:${cmd.name} ${a}`, s: d, c: `:${cmd.name} ${a}`, run: () => cmd.run(a), preview: `:${cmd.name} ${a}\n\n${cmd.desc}${d ? '\n' + a + ': ' + d : ''}` }));
+      }
+      return rank(name || '', COMMANDS, c => c.name).map(c => ({
+        t: ':' + c.name + (c.arg ? ` <${c.arg}>` : ''), s: c.desc, c: ':' + c.name + (c.args ? ' ' : ''),
+        run: () => { if (c.args) { setRaw(':' + c.name + ' '); return 'keep'; } c.run(); },
+        preview: `:${c.name}${c.arg ? ' <' + c.arg + '>' : ''}\n\n${c.desc}` + (c.args ? '\n\nGiá trị:\n' + c.args().map(([a, d]) => `  ${a}  ${d}`).join('\n') : '') }));
+    }
+    case '>':
+      return rank(q, NAV, ([t]) => t).map(([t, url, where]) => ({ t, s: where, c: '>' + t, run: () => notice(`→ mở https://${page().site}${url}`),
+        preview: `${t}\nhttps://${page().site}${url}\n\nLấy từ: ${where}\n(chỉ mục điều hướng, mặc định không hiện trong nội dung)` }));
+  }
+  return [];
+}
+function gotoMatchIn(blockIdx) {
+  S.findQ = S.q;
+  renderContent();
+  const marks = [...doc.querySelectorAll('mark')];
+  const k = marks.findIndex(m => +m.parentElement.closest('[data-i]').dataset.i === blockIdx);
+  S.findIdx = Math.max(0, k);
+}
+function count() {
+  if (S.mode === '?' || (!S.focused && (S.findQ || S.filterQ))) {
+    if (page().type === 'list') { const q = liveFilter(); return q ? `${doc.querySelectorAll('.item').length}/${LIST.length} item` : ''; }
+    const n = markCount();
+    return liveFind() ? (n ? `${S.findIdx + 1}/${n}` : 'không khớp') : '';
+  }
+  return '';
+}
+
+/* ---------- điều khiển ô input ---------- */
+let V; // biến thể đang dùng
+function syncRaw(v) { S.raw = v; [S.mode, S.q] = parse(v); }
+function setRaw(v) { V.input.value = v; syncRaw(v); S.sel = 0; update(); }
+// click tab / chip mode: thay ký tự đầu dòng, giữ phần chữ
+function setMode(m) { setRaw(m + S.q); V.input.focus(); }
+function focusMode(m) {
+  S.focused = true;
+  setRaw(m === defaultMode() ? '' : m);
+  V.input.focus();
+}
+function blur() { V.input.blur(); }
+function runSelected() {
+  const rs = results();
+  if (S.mode === '?') {
+    if (page().type === 'list') { S.filterQ = S.q; blur(); return; }
+    if (rs.length && S.sel > 0) rs[S.sel].run();
+    else if (S.findQ === S.q) S.findIdx++;
+    else { S.findQ = S.q; S.findIdx = 0; }
+    renderContent(); scrollToCur(); update();
+    return;
+  }
+  const r = rs[S.sel];
+  if (!r) { if (S.mode === ':' && S.q) notice('không có lệnh :' + S.q); return; }
+  if (r.run() === 'keep') return update();
+  blur();
+}
+function bindInput(input) {
+  input.addEventListener('focus', () => { if (!S.focused) { S.focused = true; update(); } });
+  input.addEventListener('blur', () => {
+    S.focused = false;
+    if (S.mode === '?' && page().type === 'article' && S.q) S.findQ = S.q;
+    input.value = ''; syncRaw(''); S.sel = 0;
+    update();
+  });
+  input.addEventListener('input', () => {
+    let v = input.value;
+    if (v[0] === ' ') { // dấu cách đầu dòng hiện thành `·` để người dùng thấy
+      const pos = input.selectionStart;
+      v = ESCAPE + v.slice(1);
+      input.value = v;
+      input.setSelectionRange(pos, pos);
+    }
+    syncRaw(v); S.sel = 0;
+    if (S.mode === '?') S.findIdx = 0;
+    update();
+    if (S.mode === '?') scrollToCur();
+  });
+  input.addEventListener('keydown', e => {
+    const rs = results();
+    if (e.key === 'Tab') { // hoàn tất theo dòng đang chọn (↑↓ để chọn)
+      e.preventDefault();
+      const c = rs[S.sel]?.c;
+      if (c && c !== S.raw) setRaw(c);
+    }
+    else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { e.preventDefault(); S.sel = Math.min(S.sel + 1, Math.max(rs.length - 1, 0)); update(); }
+    else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) { e.preventDefault(); S.sel = Math.max(S.sel - 1, 0); update(); }
+    else if (e.key === 'Enter') { e.preventDefault(); runSelected(); }
+    else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (S.raw) { S.findQ = ''; setRaw(''); }
+      else blur();
+    }
+  });
+}
+function rowsHtml(rs) {
+  return rs.map((r, i) => `<li data-k="${i}" class="${i === S.sel ? 'sel' : ''}"><span class="t">${esc(r.t)}</span><span class="s">${esc(r.s || '')}</span></li>`).join('');
+}
+function bindRows(ul) {
+  ul.addEventListener('mousedown', e => e.preventDefault()); // giữ focus ô input
+  ul.addEventListener('click', e => {
+    const li = e.target.closest('li[data-k]');
+    if (!li) return;
+    S.sel = +li.dataset.k;
+    runSelected();
+  });
+}
+function keepSelVisible(ul) { ul.querySelector('li.sel')?.scrollIntoView({ block: 'nearest' }); }
+
+/* ---------- A: dòng lệnh, gợi ý nổi lên trên ---------- */
+function variantA(bottom) {
+  bottom.innerHTML = `<div class="A-bottom"><div class="A-pop" hidden><span class="hint"></span><ul class="rows"></ul></div>
+    <div class="A-bar"><span class="lbl"></span><input class="tx-input" id="txinput" autocomplete="off" spellcheck="false"><span class="count"></span><span class="hint"></span></div></div>`;
+  const $ = s => bottom.querySelector(s);
+  const pop = $('.A-pop'), ul = $('.A-pop .rows');
+  bindRows(ul);
+  return {
+    input: $('input'),
+    update() {
+      $('.lbl').textContent = `${label(S.mode)} ›`;
+      $('input').placeholder = `${modes().join(' ')} ở đầu dòng để đổi mode · dấu cách đầu dòng: chữ thường`;
+      $('.A-bar .count').textContent = count();
+      $('.A-bar .hint').textContent = S.focused ? 'Tab hoàn tất · Esc thoát' : '';
+      const rs = results();
+      const showList = S.focused && (rs.length || S.mode === ':');
+      pop.hidden = !showList;
+      if (showList) {
+        $('.A-pop .hint').textContent = HINT[S.mode]();
+        ul.innerHTML = rs.length ? rowsHtml(rs.slice(0, 50)) : '<div class="empty">không có gì khớp</div>';
+        keepSelVisible(ul);
+      }
+    },
+  };
+}
+
+/* ---------- B: bảng lệnh giữa màn hình ---------- */
+function variantB(bottom, overlay) {
+  bottom.innerHTML = `<div class="B-status"><span class="info"></span><span class="grow"></span><span class="count"></span><span class="chips"></span></div>`;
+  overlay.innerHTML = `<div class="B-wrap" hidden><div class="B-scrim"></div><div class="B-pal">
+    <div class="B-tabs"></div><div class="B-in"><span class="lbl"></span><input class="tx-input" id="txinput" autocomplete="off" spellcheck="false"></div>
+    <ul class="rows"></ul><div class="B-foot hint"></div></div></div>`;
+  const $ = s => (bottom.querySelector(s) || overlay.querySelector(s));
+  const wrap = overlay.querySelector('.B-wrap'), ul = overlay.querySelector('.rows');
+  bindRows(ul);
+  const tabs = overlay.querySelector('.B-tabs');
+  tabs.addEventListener('mousedown', e => e.preventDefault());
+  tabs.addEventListener('click', e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.m); });
+  overlay.querySelector('.B-scrim').addEventListener('mousedown', e => { e.preventDefault(); blur(); });
+  bottom.querySelector('.chips').addEventListener('click', e => { const b = e.target.closest('button'); if (b) focusMode(b.dataset.m); });
+  return {
+    input: overlay.querySelector('input'),
+    update() {
+      const pct = Math.round(100 * content.scrollTop / Math.max(1, content.scrollHeight - content.clientHeight));
+      $('.info').textContent = `${page().site} · ${page().type} · ${pct}%`;
+      $('.B-status .count').textContent = S.focused ? '' : count();
+      $('.chips').innerHTML = modes().map(m => `<button class="chip" data-m="${esc(m)}"><b>${esc(m)}</b> ${label(m)}</button>`).join(' ');
+      wrap.hidden = !S.focused;
+      if (!S.focused) return;
+      tabs.innerHTML = modes().map(m => `<button data-m="${esc(m)}" class="${m === S.mode ? 'on' : ''}">${esc(m)} ${label(m)}${m === defaultMode() ? ' •' : ''}</button>`).join('');
+      $('.B-in .lbl').textContent = label(S.mode) + ' ›';
+      S.focused && ($('input').placeholder = { '/': 'tìm trên ' + page().site, '?': page().type === 'list' ? 'lọc item' : 'tìm trong trang', '#': 'heading', ':': 'lệnh', '>': 'link điều hướng' }[S.mode]);
+      const rs = results();
+      const c = count();
+      ul.innerHTML = rs.length ? rowsHtml(rs.slice(0, 50)) : `<div class="empty">${c || (S.q ? 'không có gì khớp' : HINT[S.mode]())}</div>`;
+      keepSelVisible(ul);
+      $('.B-foot').textContent = HINT[S.mode]() + ' · Tab: hoàn tất · Esc: thoát' + (c ? ' · ' + c : '');
+    },
+  };
+}
+
+/* ---------- C: ngăn dock dưới đáy, có xem trước ---------- */
+function variantC(bottom) {
+  bottom.innerHTML = `<div class="C-pane" hidden><div class="left"><span class="hint"></span><ul class="rows"></ul></div><div class="right"></div></div>
+    <div class="C-bar"><div class="C-tabs"></div><input class="tx-input" id="txinput" autocomplete="off" spellcheck="false"><span class="count"></span></div>`;
+  const $ = s => bottom.querySelector(s);
+  const ul = $('.rows'), tabs = $('.C-tabs');
+  bindRows(ul);
+  tabs.addEventListener('mousedown', e => e.preventDefault());
+  tabs.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.focused ? setMode(b.dataset.m) : focusMode(b.dataset.m); });
+  return {
+    input: $('input'),
+    update() {
+      tabs.innerHTML = modes().map(m => `<button data-m="${esc(m)}" class="${m === S.mode ? 'on' : ''} ${m === defaultMode() ? 'def' : ''}">${esc(m)}<span class="w"> ${label(m)}</span></button>`).join('');
+      $('input').placeholder = S.focused ? '' : `${label(S.mode)} (gõ ${modes().join(' ')} để đổi)`;
+      $('.count').textContent = count();
+      const inline = S.mode === '?'; // find / lọc: chỉ highlight trong nội dung, không mở ngăn
+      const rs = results();
+      const show = S.focused && !inline;
+      $('.C-pane').hidden = !show;
+      if (!show) return;
+      $('.left .hint').textContent = HINT[S.mode]();
+      ul.innerHTML = rs.length ? rowsHtml(rs.slice(0, 50)) : '<div class="empty">không có gì khớp</div>';
+      keepSelVisible(ul);
+      $('.right').textContent = rs[S.sel]?.preview || '';
+    },
+  };
+}
+
+/* ---------- ghép ---------- */
+function renderState() {
+  const st = { style: Object.keys(STYLES).find(k => STYLES[k] === S.variant), page: S.page, raw: S.raw, mode: `${S.mode} (${label(S.mode)})`, default: defaultMode(), q: S.q, sel: S.sel,
+    results: results().length, focused: S.focused, findQ: S.findQ, filterQ: S.filterQ, f: S.f };
+  document.getElementById('protoState').textContent = Object.entries(st).map(([k, v]) => `${k.padEnd(8)} ${JSON.stringify(v)}`).join('\n');
+}
+function update() { renderContent(); V.update(); renderState(); }
+function mount() {
+  const bottom = document.getElementById('bottom'), overlay = document.getElementById('overlay');
+  bottom.innerHTML = ''; overlay.innerHTML = '';
+  syncRaw(''); S.sel = 0; S.focused = false; S.findQ = ''; S.filterQ = '';
+  V = { A: variantA, B: variantB, C: variantC }[S.variant](bottom, overlay);
+  bindInput(V.input);
+  document.getElementById('vname').textContent = VNAMES[S.variant];
+  document.getElementById('site').textContent = page().site;
+  document.getElementById('ptype').textContent = '· ' + page().type + (page().search ? '' : ' · không có search');
+  document.getElementById('pagesel').value = S.page;
+  const u = new URL(location.href);
+  u.searchParams.set('variant', S.variant); u.searchParams.set('page', S.page);
+  try { history.replaceState(null, '', u); } catch (e) { /* khung artifact có thể chặn */ }
+  content.scrollTop = 0;
+  update();
+}
+function switchVariant(d) { S.variant = VARIANTS[(VARIANTS.indexOf(S.variant) + d + VARIANTS.length) % VARIANTS.length]; mount(); }
+document.getElementById('prev').onclick = () => switchVariant(-1);
+document.getElementById('next').onclick = () => switchVariant(1);
+document.getElementById('pagesel').onchange = e => { S.page = e.target.value; mount(); };
+content.addEventListener('scroll', () => { if (S.variant === 'B') V.update(); });
+
+// phím khi chưa focus ô input
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  if (t.matches && t.matches('input, textarea, select, [contenteditable]')) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (modes().includes(e.key)) { e.preventDefault(); focusMode(e.key); return; }
+  if ((e.key === 'n' || e.key === 'N') && S.findQ) { S.findIdx += e.key === 'n' ? 1 : -1; update(); scrollToCur(); return; }
+  if (e.key === 'Escape' && (S.findQ || S.filterQ)) { S.findQ = ''; S.filterQ = ''; update(); return; }
+  if (e.key === 'ArrowLeft') switchVariant(-1);
+  if (e.key === 'ArrowRight') switchVariant(1);
+});
+mount();
+</script>
