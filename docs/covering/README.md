@@ -41,5 +41,5 @@ Trang đích tải 1.2s, click link trong lớp phủ:
 | **Che + chặn vẽ** (hiện tại) | ~1250ms (= lúc lớp phủ mở) | **không** | không |
 | Tab không bật | ~50ms (bình thường) | — | — |
 
-Đo trên Chromium headless; cửa sổ Chrome thật đã được kiểm tra bằng mắt với bản che-không-chặn-vẽ
-(còn chớp ngắn), bản chặn vẽ cần xác nhận thêm — xem [mechanism.md § Giới hạn](mechanism.md#giới-hạn).
+Đo trên Chromium headless. Trên cửa sổ thật (2026-12): trang nhanh lộ 1–2 khung trang gốc ~1/3 số lần,
+trang chậm hơn ~4 s hoặc tải lại thì thấy khung trống — xem [mechanism.md § Giới hạn](mechanism.md#giới-hạn).

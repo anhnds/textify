@@ -51,3 +51,12 @@ Textify. Extension khác định dạng thì sửa hàm `enableTab()` trong scri
 Headless: screencast là khung hình **renderer** sinh ra, không phải thứ compositor của cửa sổ thật hiển
 thị. Script chứng minh trang đích không vẽ khung nào trước lúc lớp phủ mở; còn cửa sổ thật có giữ khung
 cũ suốt thời gian đó hay không (giới hạn paint holding) phải xem bằng mắt.
+
+## Cửa sổ thật
+
+[`tools/real-test.js`](tools/real-test.js) mở Chromium **có giao diện**, quay vùng cửa sổ bằng `screencapture -v`
+(thấy đúng thứ compositor hiển thị) và tách khung bằng [`tools/frames.swift`](tools/frames.swift). Trang thử do
+[`tools/slow-server.js`](tools/slow-server.js) phục vụ: nền đỏ, trễ phần thân (`?d=`) hoặc trễ byte đầu
+(`&mode=ttfb`). Cách chạy ở đầu file; cần quyền Screen Recording, không đụng màn hình lúc chạy.
+`REPEAT=10` lặp trang nhanh để đo tần suất lộ khung. Chrome bản thường (137+) không nhận `--load-extension`,
+nên dùng Chrome for Testing.

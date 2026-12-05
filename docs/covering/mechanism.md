@@ -82,8 +82,13 @@ html::before { content: ""; position: fixed; inset: 0; z-index: 2147483646;
 ## Giới hạn
 
 - Trong lúc chặn vẽ, màn hình hiện khung cũ **đứng yên**, không báo đang tải.
-- Chrome có giới hạn thời gian paint holding; trang đích quá chậm có thể vẫn thấy khung trống sau giới
-  hạn đó (chưa đo được ngưỡng — headless không phản ánh compositor của cửa sổ thật).
+- Chrome có giới hạn thời gian paint holding: đo trên cửa sổ thật ([`real-test.js`](tools/real-test.js)) là
+  **~4 s** kể từ lúc click / gõ URL; trang mà phần thân đến chậm hơn thì sau đó thấy **khung trống** (nền
+  theme) tới lúc lớp phủ mở. Trang chậm ở byte đầu (TTFB) thì không sao: Chrome giữ trang cũ tới khi có
+  phản hồi.
+- **Tải lại** (`Cmd+R`) không có paint holding: khung trống suốt thời gian tải.
+- **Trang nhanh** (~100 ms): trên cửa sổ thật ~1/3 số lần click lộ **1–2 khung** (16–33 ms) trang gốc trước
+  khi lớp phủ mở (7/20 lần). Headless không thấy lỗi này.
 - **Mọi trang** khớp `matches` của content script bị chặn vẽ vài ms đầu (kể cả tab không bật), lâu hơn
   khi service worker đang ngủ.
 - SPA đổi URL (pushState) không có document mới → không chặn vẽ được; chỉ che lại ngay trong cùng nhịp
