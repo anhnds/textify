@@ -6,7 +6,8 @@
  *    "Hiện bản chép lời". Không tự copy vào clipboard.
  *  - Danh sách (mọi trang khác: trang chủ, kết quả tìm kiếm, kênh, playlist...): danh sách
  *    video dạng chữ, click để mở; cuộn xuống tự tải thêm.
- * Cả hai: thanh search YouTube ở đáy; đầu trang kiểu readmode, [t] giao diện mở bảng
+ * Cả hai: thanh "đang phát" (điều khiển trình phát YouTube bị che: watch -> trình phát chính,
+ * trang khác -> miniplayer), thanh search YouTube ở đáy; đầu trang kiểu readmode, [t] giao diện mở bảng
  * theme / font / cỡ chữ (src/look.js — phải nạp trước file này). Thanh đầu luôn một dòng,
  * thu gọn như thanh của read mode (Tray.fit trong src/tray.js — cũng nạp trước).
  *
@@ -93,9 +94,28 @@
   const TRANSCRIPT_SECTION = 'ytd-video-description-transcript-section-renderer';
   const BUTTON_SELECTOR = '#button-container #primary-button button';
   const TRANSCRIPT_LABEL = /transcript|chép lời/i;
-  const PANEL_SELECTORS = [
-    'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-searchable-transcript"] #content',
-    '#panels > ytd-engagement-panel-section-list-renderer:nth-child(5) #content',
+  // Panel bản chép lời: YouTube có hai kiểu (đang chuyển dần sang kiểu mới, người dùng có thể
+  // gặp kiểu nào cũng được) -> đọc từng đoạn theo selector, không dùng innerText (innerText của
+  // panel mới lẫn ô "Search transcript" và mốc lặp hai lần "0:13" / "13 seconds").
+  // Mỗi kiểu: panel chứa các tiêu đề chương (chapter) xen giữa các đoạn (segment), theo thứ tự.
+  const TRANSCRIPT_PANELS = [
+    {
+      // kiểu mới (view-model). Panel hiện ra không có target-id; panel có
+      // target-id="PAmodern_transcript_view" là bản ẩn chỉ có spinner.
+      panel: 'ytd-engagement-panel-section-list-renderer:has(yt-section-list-renderer[data-target-id="PAmodern_transcript_view"])',
+      chapter: 'yt-item-section-renderer #header h3.ytwTimelineChapterViewModelTitle',
+      segment: 'transcript-segment-view-model',
+      time: '.ytwTranscriptSegmentViewModelTimestamp',
+      text: 'span.ytAttributedStringHost',
+    },
+    {
+      // kiểu cũ
+      panel: 'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-searchable-transcript"]',
+      chapter: 'ytd-transcript-section-header-renderer',
+      segment: 'ytd-transcript-segment-renderer',
+      time: '.segment-timestamp',
+      text: '.segment-text',
+    },
   ];
   const PLAYLIST = 'ytd-playlist-panel-renderer#playlist';
   const PLAYLIST_ITEM = 'ytd-playlist-panel-video-renderer';
@@ -131,7 +151,21 @@
     next: 'ytd-miniplayer .ytp-miniplayer-controls .ytp-next-button',
     player: '#movie_player video, video.html5-main-video',
   };
-  const MINI_POLL = 500;
+  // Trình phát chính ở trang /watch (bị lớp phủ che). Chỉ lấy nút trong .ytp-chrome-controls:
+  // #movie_player còn chứa bộ nút của miniplayer (.ytp-miniplayer-controls) trùng class.
+  const WATCH = {
+    video: '#movie_player video.html5-main-video, #movie_player video',
+    prev: '#movie_player .ytp-chrome-controls .ytp-prev-button',
+    next: '#movie_player .ytp-chrome-controls .ytp-next-button',
+    channel: 'ytd-watch-metadata ytd-channel-name a, ytd-watch-metadata #owner #channel-name a',
+  };
+  // Dùng cho cả hai trang (trình phát vẫn là #movie_player, chỉ bị chuyển vào ytd-miniplayer).
+  // Quảng cáo: chỉ gắn nhãn [QC]. Không có nút bỏ qua: YouTube bỏ qua click do script tạo ra
+  // (isTrusted = false) trên nút Skip, nên không bấm hộ được.
+  const AD_SHOWING = '#movie_player.ad-showing';
+  const MUTE = '#movie_player .ytp-mute-button';
+  const SEEK_STEP = 10;   // giây, phím j / l
+  const PLAYER_POLL = 500;
 
   const PAGE_TIMEOUT = 10000;   // chờ YouTube dựng xong trang video (lần tải đầu có thể chậm)
   const BUTTON_TIMEOUT = 6000;  // chờ nút "Hiện bản chép lời" xuất hiện
@@ -190,7 +224,17 @@
     C + ' .sc-transcript{flex:1;min-width:0;display:flex;flex-direction:column}',
     C + ' .sc-tbar{display:flex;align-items:center;gap:8px;padding:8px 16px 8px 24px;border-bottom:1px solid var(--border);color:var(--muted);font-size:.86em}',
     C + ' .sc-tbar span{flex:1}',
-    C + ' .sc-output{flex:1;min-width:0;overflow:auto;padding:16px 24px;white-space:pre-wrap;user-select:text}',
+    C + ' .sc-output{flex:1;min-width:0;overflow:auto;padding:16px 24px;white-space:pre-wrap;user-select:text;position:relative}',
+    // bản chép lời dạng từng đoạn (đồng bộ với trình phát)
+    C + ' .sc-output.is-segments{white-space:normal;padding:12px 16px}',
+    C + ' .sc-seg{display:flex;gap:12px;padding:3px 8px;border-radius:4px;cursor:pointer}',
+    C + ' .sc-seg:hover{background:var(--surface)}',
+    C + ' .sc-seg.is-active{background:color-mix(in srgb,var(--accent) 22%,var(--bg))}',
+    C + ' .sc-seg-time{flex:none;min-width:5ch;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}',
+    C + ' .sc-seg-text{flex:1;min-width:0}',
+    C + ' .sc-chap{margin:18px 8px 6px;color:var(--accent);font-weight:bold;cursor:pointer}',
+    C + ' .sc-chap:first-child{margin-top:4px}',
+    C + ' .sc-chap:hover{text-decoration:underline}',
     C + ' .sc-hint{display:none;flex:1;padding:16px 24px;color:var(--muted)}',
     C + ' .sc-list[hidden] ~ .sc-transcript[hidden] ~ .sc-hint{display:block}',
     C + ' .sc-head button.is-active{border-color:var(--accent);color:var(--accent)}',
@@ -209,12 +253,20 @@
     C + ' .sc-more{display:block;margin:12px auto 0}',
     C + ' .sc-feed-status{padding:12px;color:var(--muted)}',
     // thanh search ở đáy
-    C + ' .sc-mini{display:flex;align-items:center;gap:10px;padding:8px 16px;border-top:1px solid var(--border);background:var(--surface);position:relative}',
-    C + ' .sc-mini-info{flex:1;min-width:0;cursor:pointer}',
-    C + ' .sc-mini-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    C + ' .sc-mini-info:hover .sc-mini-title{color:var(--accent)}',
-    C + ' .sc-mini-meta{color:var(--muted);font-size:.86em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    C + ' .sc-mini-bar{position:absolute;left:0;top:-1px;height:2px;background:var(--accent);width:0}',
+    C + ' .sc-player{display:flex;align-items:center;gap:10px;padding:8px 16px;border-top:1px solid var(--border);background:var(--surface);position:relative}',
+    C + ' .sc-player-info{flex:1;min-width:0;cursor:pointer}',
+    C + ' .sc-player.is-watch .sc-player-info{cursor:default}',
+    C + ' .sc-player-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    C + ' .sc-player:not(.is-watch) .sc-player-info:hover .sc-player-title{color:var(--accent)}',
+    C + ' .sc-player-meta{color:var(--muted);font-size:.86em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    // thanh tiến độ: vùng bấm cao 10px (để tua), vạch hiện 2px ở mép trên
+    C + ' .sc-player-track{position:absolute;left:0;right:0;top:-5px;height:10px;cursor:pointer}',
+    C + ' .sc-player.is-ad .sc-player-track{cursor:default}',
+    C + ' .sc-player-track::before{content:"";position:absolute;left:0;right:0;top:4px;height:2px;background:var(--border)}',
+    C + ' .sc-player-track:hover::before{height:4px;top:3px}',
+    C + ' .sc-player-bar{position:absolute;left:0;top:4px;height:2px;background:var(--accent);width:0}',
+    C + ' .sc-player-track:hover .sc-player-bar{height:4px;top:3px}',
+    C + ' .sc-player-tag{color:var(--accent);margin-right:6px}',
     C + ' .sc-foot{display:flex;gap:8px;padding:10px 16px;border-top:1px solid var(--border)}',
     C + ' .sc-search{flex:1;min-width:0;padding:7px 12px;font-size:.93em;background:var(--surface);color:var(--fg);border:1px solid var(--border);border-radius:4px;outline:none}',
     C + ' .sc-search:focus{border-color:var(--accent)}',
@@ -262,17 +314,63 @@
       .find(button => !isDisabled(button) && TRANSCRIPT_LABEL.test(labelOf(button))) || null;
   };
 
+  // "1:56:13" / "0:13" -> giây; sai định dạng -> null
+  const parseTimestamp = value => {
+    const parts = clean(value).split(':');
+    if (parts.length < 2 || parts.length > 3 || !parts.every(part => /^\d+$/.test(part))) return null;
+    return parts.reduce((total, part) => total * 60 + Number(part), 0);
+  };
+
+  // Các đoạn của một panel: [{ seconds, time, text, chapter }] theo thứ tự trên trang.
+  // seconds: mốc bắt đầu (YouTube không cho mốc kết thúc -> lấy mốc của đoạn sau).
+  const segmentsOf = (panel, kind) => {
+    const segments = [];
+    let chapter = '';
+    for (const element of $$(kind.chapter + ',' + kind.segment, panel)) {
+      if (element.matches(kind.chapter)) {
+        chapter = clean(element.textContent);
+        continue;
+      }
+      const time = clean($(kind.time, element)?.textContent);
+      const text = clean($(kind.text, element)?.textContent);
+      if (text) segments.push({ seconds: parseTimestamp(time), time, text, chapter });
+    }
+    return segments;
+  };
+
+  // { found: có panel không, segments } — panel đầu tiên (mới trước, cũ sau) có đoạn
+  const readSegments = () => {
+    let found = false;
+    for (const kind of TRANSCRIPT_PANELS) {
+      for (const panel of $$(kind.panel)) {
+        found = true;
+        const segments = segmentsOf(panel, kind);
+        if (segments.length) return { found, segments };
+      }
+    }
+    return { found, segments: [] };
+  };
+
+  // Chữ để hiện / copy: mỗi đoạn một dòng "0:13 câu…"; tiêu đề chương một dòng riêng,
+  // có dòng trống phía trước
+  const formatSegments = segments => {
+    const lines = [];
+    let chapter = '';
+    for (const segment of segments) {
+      if (segment.chapter && segment.chapter !== chapter) {
+        chapter = segment.chapter;
+        if (lines.length) lines.push('');
+        lines.push(chapter);
+      }
+      lines.push(segment.time ? segment.time + ' ' + segment.text : segment.text);
+    }
+    return lines.join('\n');
+  };
+
   // { found: có phần tử panel không, text }
   const readPanel = () => {
-    let found = false;
-    for (const selector of PANEL_SELECTORS) {
-      const element = $(selector);
-      if (!element) continue;
-      found = true;
-      const text = (element.innerText ?? element.textContent ?? '').trim();
-      if (text) return { found, text };
-    }
-    return { found, text: '' };
+    const { found, segments } = readSegments();
+    return { found, text: formatSegments(segments) };
   };
 
   // Trạng thái cuối cùng của panel khi hết giờ -> thông báo chính xác cho người dùng
@@ -480,8 +578,17 @@
     const transcript = createElement('div', { parent: detail, attributes: { class: 'sc-transcript' } });
     const tbar = createElement('div', { parent: transcript, attributes: { class: 'sc-tbar' } });
     createElement('span', { parent: tbar, text: 'Bản chép lời' });
+    const followBtn = button(tbar, '↓ theo dõi', { title: 'Cuộn theo đoạn đang nói', hidden: '' });
     const copyBtn = button(tbar, '📋 Copy', { hidden: '' });
     const output = createElement('div', { parent: transcript, attributes: { class: 'sc-output' } });
+    // Người dùng tự cuộn (bánh xe, vuốt, kéo thanh cuộn, phím) -> tạm ngừng theo đoạn đang nói.
+    // Không dựa vào sự kiện scroll: chính lớp phủ cũng cuộn panel khi theo dõi.
+    output.addEventListener('wheel', () => pauseFollow(), { passive: true });
+    output.addEventListener('touchmove', () => pauseFollow(), { passive: true });
+    output.addEventListener('pointerdown', event => { if (event.target === output) pauseFollow(); });
+    // phím cuộn: xử lý trong onKey (phím bị chặn ở window, không tới được output)
+    output.addEventListener('click', event => onSegmentClick(event));
+    followBtn.onclick = () => resumeFollow();
     createElement('div', { parent: detail, attributes: { class: 'sc-hint' }, text: 'Panel bản chép lời đang ẩn — bấm [c] chép lời (hoặc phím c) để hiện.' });
 
     // trang danh sách (mọi trang khác)
@@ -493,22 +600,29 @@
     const moreBtn = button(feedInner, 'Tải thêm', { class: 'sc-more', hidden: '' });
 
     // thanh search ở đáy
-    // thanh "đang phát" (miniplayer của YouTube bị lớp phủ che)
-    const mini = createElement('div', { parent: cover, attributes: { class: 'sc-mini', hidden: '' } });
-    const miniBar = createElement('div', { parent: mini, attributes: { class: 'sc-mini-bar' } });
-    const miniPrev = button(mini, '⏮', { class: 'is-icon', title: 'Bài trước', hidden: '' });
-    const miniPlay = button(mini, '⏸', { class: 'is-icon', title: 'Phát / dừng (phím k)' });
-    const miniNext = button(mini, '⏭', { class: 'is-icon', title: 'Bài tiếp', hidden: '' });
-    const miniInfo = createElement('div', { parent: mini, attributes: { class: 'sc-mini-info', title: 'Mở lại trang video' } });
-    const miniTitle = createElement('div', { parent: miniInfo, attributes: { class: 'sc-mini-title' } });
-    const miniMeta = createElement('div', { parent: miniInfo, attributes: { class: 'sc-mini-meta' } });
-    const miniExpand = button(mini, '⤢ Mở', { title: 'Mở lại trang video' });
-    const miniClose = button(mini, '✕', { class: 'is-icon', title: 'Tắt miniplayer' });
-    miniPlay.onclick = () => miniToggle();
-    miniPrev.onclick = () => miniSkip(MINI.prev);
-    miniNext.onclick = () => miniSkip(MINI.next);
-    miniInfo.onclick = miniExpand.onclick = () => miniOpen();
-    miniClose.onclick = () => miniCloseNow();
+    // thanh "đang phát": trình phát của YouTube bị lớp phủ che (trang watch: trình phát chính,
+    // trang danh sách: miniplayer)
+    const player = createElement('div', { parent: cover, attributes: { class: 'sc-player', hidden: '' } });
+    const playerTrack = createElement('div', { parent: player, attributes: { class: 'sc-player-track', title: 'Click để tua' } });
+    const playerBar = createElement('div', { parent: playerTrack, attributes: { class: 'sc-player-bar' } });
+    const playerPrev = button(player, '⏮', { class: 'is-icon', title: 'Bài trước (SHIFT+p)', hidden: '' });
+    const playerPlay = button(player, '⏸', { class: 'is-icon', title: 'Phát / dừng (phím k)' });
+    const playerNext = button(player, '⏭', { class: 'is-icon', title: 'Bài tiếp (SHIFT+n)', hidden: '' });
+    const playerInfo = createElement('div', { parent: player, attributes: { class: 'sc-player-info' } });
+    const playerTitle = createElement('div', { parent: playerInfo, attributes: { class: 'sc-player-title' } });
+    const playerMeta = createElement('div', { parent: playerInfo, attributes: { class: 'sc-player-meta' } });
+    const playerExpand = button(player, '⤢ Mở', { title: 'Mở lại trang video' });
+    const playerClose = button(player, '✕', { class: 'is-icon', title: 'Tắt miniplayer' });
+    playerPlay.onclick = () => playerToggle();
+    playerPrev.onclick = () => playerSkip(-1);
+    playerNext.onclick = () => playerSkip(1);
+    playerInfo.onclick = () => { if (!isWatchPage()) playerOpen(); };
+    playerExpand.onclick = () => playerOpen();
+    playerClose.onclick = () => playerCloseNow();
+    playerTrack.onclick = event => {
+      const rect = playerTrack.getBoundingClientRect();
+      if (rect.width > 0) playerSeekRatio((event.clientX - rect.left) / rect.width);
+    };
 
     const foot = createElement('div', { parent: cover, attributes: { class: 'sc-foot' } });
     const search = createElement('input', {
@@ -542,10 +656,11 @@
     });
 
     return {
-      cover, title, copyBtn, list, output, transcript, transcriptBtn,
+      cover, title, copyBtn, followBtn, list, output, transcript, transcriptBtn,
       detail, feed, feedHead, rows, feedStatus, moreBtn,
       search, settingsBtn, look, panel: look.panel, fit, more,
-      mini, miniBar, miniPlay, miniPrev, miniNext, miniTitle, miniMeta,
+      player, playerBar, playerPlay, playerPrev, playerNext, playerInfo, playerTitle, playerMeta,
+      playerExpand, playerClose,
     };
   };
 
@@ -580,6 +695,7 @@
 
   const setStatus = message => {
     if (!ui) return;
+    clearSegments();
     ui.output.className = 'sc-output is-status';
     ui.output.textContent = message;
   };
@@ -701,7 +817,7 @@
       videoId: loadedVideoId,
       href: location.href,
       title: videoTitle(),
-      channel: clean($('ytd-watch-metadata ytd-channel-name a, ytd-watch-metadata #owner #channel-name a')?.textContent),
+      channel: clean($(WATCH.channel)?.textContent),
     };
     renderPlaylist();
     pageReadyFor = loadedVideoId;
@@ -751,7 +867,9 @@
 
     result = transcript.value;
     lastResult = result;
-    setResult(result);
+    const { segments } = readSegments();
+    if (segments.length) showSegments(segments);
+    else setResult(result);
     showCopy(true, true);
   };
 
@@ -776,6 +894,106 @@
     if (on && isWatchPage() && controller && pageReadyFor === loadedVideoId && transcriptFor !== loadedVideoId) {
       loadTranscript(controller.signal);
     }
+    if (on) resumeFollow();
+  };
+
+  /* ===== bản chép lời đồng bộ với trình phát =====
+   * Panel hiện từng đoạn (mốc + câu) và tiêu đề chương. Đoạn đang nói tự tính từ
+   * video.currentTime (không đọc class "đang nói" của YouTube: chỉ panel kiểu mới có), cập nhật
+   * trong vòng poll của thanh player. Click đoạn / chương -> tua (trừ khi đang bôi đen chữ).
+   * Tự cuộn theo đoạn đang nói; người dùng tự cuộn thì ngừng, [↓ theo dõi] để theo lại. */
+
+  let segments = [];        // đoạn đang hiện trong panel: [{ seconds, time, text, chapter }]
+  let segmentRows = [];     // phần tử của từng đoạn, cùng chỉ số với segments
+  let activeSegment = -1;
+  let following = true;
+
+  const clearSegments = () => {
+    segments = [];
+    segmentRows = [];
+    activeSegment = -1;
+    if (ui) ui.followBtn.hidden = true;
+  };
+
+  const showSegments = list => {
+    if (!ui) return;
+    clearSegments();
+    segments = list;
+    following = true;
+
+    const output = ui.output;
+    output.className = 'sc-output is-segments';
+    output.replaceChildren();
+    let chapter = '';
+    list.forEach((segment, index) => {
+      if (segment.chapter && segment.chapter !== chapter) {
+        chapter = segment.chapter;
+        createElement('div', { parent: output, attributes: { class: 'sc-chap', 'data-seg': String(index) }, text: chapter });
+      }
+      const row = createElement('div', { parent: output, attributes: { class: 'sc-seg', 'data-seg': String(index) } });
+      createElement('span', { parent: row, attributes: { class: 'sc-seg-time' }, text: segment.time });
+      createElement('span', { parent: row, attributes: { class: 'sc-seg-text' }, text: segment.text });
+      segmentRows.push(row);
+    });
+    output.scrollTop = 0;
+    syncTranscript();
+  };
+
+  // Đoạn cuối cùng có mốc <= t (mốc tăng dần; đoạn không parse được mốc thì bỏ qua)
+  const segmentAt = t => {
+    let found = -1;
+    for (let index = 0; index < segments.length; index++) {
+      const { seconds } = segments[index];
+      if (seconds == null) continue;
+      if (seconds > t) break;
+      found = index;
+    }
+    return found;
+  };
+
+  // Cuộn panel để đoạn đang nói nằm khoảng 1/3 từ trên xuống
+  const scrollToActive = () => {
+    const row = segmentRows[activeSegment];
+    if (!ui || !row) return;
+    ui.output.scrollTop = Math.max(0, row.offsetTop - ui.output.clientHeight / 3);
+  };
+
+  // Gọi từ updatePlayer (mỗi PLAYER_POLL) với source của thanh player
+  const syncTranscript = (source = playerSource()) => {
+    if (!ui || !segments.length || !transcriptOn || !source?.watch) return;
+    if (isAdShowing()) return;   // currentTime lúc này là của quảng cáo: giữ nguyên đoạn cũ
+
+    const index = segmentAt(source.video.currentTime);
+    if (index === activeSegment) return;
+    segmentRows[activeSegment]?.classList.remove('is-active');
+    activeSegment = index;
+    segmentRows[index]?.classList.add('is-active');
+    if (following) scrollToActive();
+  };
+
+  const pauseFollow = () => {
+    if (!ui || !following || !segments.length) return;
+    following = false;
+    ui.followBtn.hidden = false;
+  };
+
+  const resumeFollow = () => {
+    following = true;
+    if (!ui) return;
+    ui.followBtn.hidden = true;
+    scrollToActive();
+  };
+
+  // Click đoạn -> tua tới mốc của đoạn; click tiêu đề chương -> tua tới đoạn đầu chương.
+  // Đang bôi đen chữ (để copy một phần) thì không tua.
+  const onSegmentClick = event => {
+    const target = event.target.closest?.('[data-seg]');
+    if (!target || !ui?.output.contains(target)) return;
+    if (String(window.getSelection?.() || '').trim()) return;
+    const segment = segments[Number(target.dataset.seg)];
+    if (segment?.seconds == null) return;
+    playerSeekTo(segment.seconds);
+    resumeFollow();
   };
 
   /* ===== điều hướng ===== */
@@ -915,13 +1133,17 @@
     if (loadMoreFeed()) setFeedStatus('Đang tải thêm...');
   };
 
-  /* ===== miniplayer (thanh "đang phát" ở trang danh sách) ===== */
+  /* ===== thanh "đang phát" (player) =====
+   * Trình phát của YouTube bị lớp phủ che nên thanh này thay nó. playerSource() đọc theo trang:
+   *  - /watch: trình phát chính (#movie_player). Luôn hiện khi video đã tải. ⏮ ⏭ chỉ khi có playlist.
+   *  - trang khác: miniplayer (ytd-miniplayer), chỉ khi YouTube bật miniplayer / đang phát.
+   * Mọi thứ khác (cập nhật thanh, nút, phím) chỉ đọc từ source, không rẽ nhánh theo trang. */
 
   let lastWatch = null;   // video xem gần nhất ở trang chi tiết: tiêu đề dự phòng + link mở lại
-  let miniTimer = 0;
+  let playerTimer = 0;
 
   // Video đang ở miniplayer: YouTube chuyển trình phát vào ytd-miniplayer và đánh dấu ytd-app
-  const miniVideo = () => {
+  const miniplayerVideo = () => {
     if (isWatchPage()) return null;
     const root = $(MINI.root);
     const active =
@@ -935,6 +1157,52 @@
     return video;
   };
 
+  const watchVideo = () => {
+    if (!isWatchPage()) return null;
+    const video = $(WATCH.video);
+    return video && video.duration > 0 ? video : null;
+  };
+
+  // Tên playlist + vị trí bài đang phát: "Tên (3/25)"
+  const playlistLabel = playlist => {
+    const current = currentVideoId();
+    const position = playlist.items.findIndex(item => item.videoId === current) + 1;
+    const name = playlist.name || 'Playlist';
+    return position ? name + ' (' + position + '/' + playlist.items.length + ')' : name;
+  };
+
+  // { video, watch, title, channel, subtitle, prev, next } | null
+  const playerSource = () => {
+    const watch = watchVideo();
+    if (watch) {
+      const playlist = readPlaylist();
+      return {
+        video: watch,
+        watch: true,
+        title: videoTitle() || 'Video đang phát',
+        channel: clean($(WATCH.channel)?.textContent),
+        subtitle: playlist ? playlistLabel(playlist) : '',
+        prev: playlist ? WATCH.prev : null,
+        next: playlist ? WATCH.next : null,
+      };
+    }
+
+    const video = miniplayerVideo();
+    if (!video) return null;
+    const title = textOf(document, MINI.title) || lastWatch?.title || 'Video đang phát';
+    return {
+      video,
+      watch: false,
+      title,
+      channel: title === lastWatch?.title ? lastWatch.channel : '',
+      subtitle: textOf(document, MINI.subtitle),
+      prev: MINI.prev,
+      next: MINI.next,
+    };
+  };
+
+  const isAdShowing = () => !!$(AD_SHOWING);
+
   const formatTime = seconds => {
     const total = Math.max(0, Math.floor(seconds || 0));
     const h = Math.floor(total / 3600);
@@ -943,69 +1211,109 @@
     return h ? h + ':' + String(m).padStart(2, '0') + ':' + sec : m + ':' + sec;
   };
 
-  const updateMini = () => {
+  const updatePlayer = () => {
     if (!ui) return;
-    const video = miniVideo();
-    ui.mini.hidden = !video;
-    if (!video) return;
+    const source = playerSource();
+    ui.player.hidden = !source;
+    if (!source) return;
 
-    const title = textOf(document, MINI.title) || lastWatch?.title || 'Video đang phát';
-    const channel = title === lastWatch?.title ? lastWatch.channel : '';
-    const subtitle = textOf(document, MINI.subtitle);
-    ui.miniTitle.textContent = (video.paused ? '⏸ ' : '▶ ') + title;
-    ui.miniMeta.textContent = [formatTime(video.currentTime) + ' / ' + formatTime(video.duration), channel, subtitle]
-      .filter(Boolean).join(' · ');
-    ui.miniPlay.textContent = video.paused ? '▶' : '⏸';
+    const { video } = source;
+    const ad = isAdShowing();
+    ui.player.classList.toggle('is-watch', source.watch);
+    ui.player.classList.toggle('is-ad', ad);
+
+    ui.playerTitle.replaceChildren();
+    if (ad) createElement('span', { parent: ui.playerTitle, attributes: { class: 'sc-player-tag' }, text: '[QC]' });
+    ui.playerTitle.append((video.paused ? '⏸ ' : '▶ ') + source.title);
+    ui.playerMeta.textContent = [
+      formatTime(video.currentTime) + ' / ' + formatTime(video.duration) + (video.muted ? ' 🔇' : ''),
+      source.channel,
+      source.subtitle,
+    ].filter(Boolean).join(' · ');
+    ui.playerPlay.textContent = video.paused ? '▶' : '⏸';
+    ui.playerInfo.title = source.watch ? '' : 'Mở lại trang video';
 
     // ⏮ ⏭: chỉ khi YouTube có (playlist / danh sách kết hợp); nút ⏭ hiện tiêu đề bài tiếp
-    const prev = miniButton(MINI.prev);
-    const next = miniButton(MINI.next);
-    ui.miniPrev.hidden = !prev;
-    ui.miniNext.hidden = !next;
-    ui.miniNext.title = 'Bài tiếp (SHIFT+n)' + (next?.dataset.tooltipText ? ': ' + next.dataset.tooltipText : '');
-    ui.miniBar.style.width = (100 * video.currentTime / video.duration).toFixed(2) + '%';
+    const prev = source.prev && playerButton(source.prev);
+    const next = source.next && playerButton(source.next);
+    ui.playerPrev.hidden = !prev;
+    ui.playerNext.hidden = !next;
+    ui.playerNext.title = 'Bài tiếp (SHIFT+n)' + (next?.dataset.tooltipText ? ': ' + next.dataset.tooltipText : '');
+
+    ui.playerExpand.hidden = ui.playerClose.hidden = source.watch;
+    ui.playerBar.style.width = (100 * video.currentTime / video.duration).toFixed(2) + '%';
+    syncTranscript(source);
   };
 
-  const startMini = () => {
-    stopMini();
-    updateMini();
-    miniTimer = setInterval(updateMini, MINI_POLL);
+  const startPlayer = () => {
+    stopPlayer();
+    updatePlayer();
+    playerTimer = setInterval(updatePlayer, PLAYER_POLL);
   };
 
-  const stopMini = () => {
-    clearInterval(miniTimer);
-    miniTimer = 0;
-    if (ui) ui.mini.hidden = true;
+  const stopPlayer = () => {
+    clearInterval(playerTimer);
+    playerTimer = 0;
+    if (ui) ui.player.hidden = true;
   };
 
-  // Nút điều khiển của miniplayer YouTube (ẩn bằng display:none khi không rê chuột, vẫn click được)
-  const miniButton = selector => $$(selector).find(element => !isDisabled(element) && (element.tagName !== 'A' || element.hasAttribute('href'))) || null;
+  // Nút điều khiển của YouTube (ẩn bằng display:none khi không rê chuột, vẫn click được)
+  const playerButton = selector => $$(selector).find(element => !isDisabled(element) && (element.tagName !== 'A' || element.hasAttribute('href'))) || null;
 
-  const miniSkip = selector => {
-    const target = miniButton(selector);
+  // -1: bài trước, 1: bài tiếp
+  const playerSkip = direction => {
+    const source = playerSource();
+    const selector = source && (direction < 0 ? source.prev : source.next);
+    const target = selector && playerButton(selector);
     if (target) click(target);
   };
 
-  const miniToggle = () => {
-    const video = miniVideo();
+  const playerToggle = () => {
+    const video = playerSource()?.video;
     if (!video) return;
     if (video.paused) video.play().catch(() => {});
     else video.pause();
-    updateMini();
+    updatePlayer();
+  };
+
+  // Tua: không tua trong lúc quảng cáo
+  const playerSeekTo = seconds => {
+    const video = playerSource()?.video;
+    if (!video || isAdShowing()) return;
+    video.currentTime = Math.min(Math.max(0, seconds), video.duration);
+    updatePlayer();
+  };
+
+  const playerSeekBy = seconds => {
+    const video = playerSource()?.video;
+    if (video) playerSeekTo(video.currentTime + seconds);
+  };
+
+  const playerSeekRatio = ratio => {
+    const video = playerSource()?.video;
+    if (video) playerSeekTo(Math.min(Math.max(0, ratio), 1) * video.duration);
+  };
+
+  // Tắt/bật tiếng: bấm nút của YouTube để trình phát nhớ đúng trạng thái; không có nút thì đổi trực tiếp
+  const playerMute = () => {
+    const video = playerSource()?.video;
+    if (!video) return;
+    if (!click($(MUTE))) video.muted = !video.muted;
+    updatePlayer();
   };
 
   // Mở lại trang video: nút "mở rộng" của YouTube giữ nguyên vị trí đang phát
-  const miniOpen = () => {
-    const expand = miniButton(MINI.expand);
+  const playerOpen = () => {
+    const expand = playerButton(MINI.expand);
     if (expand) return click(expand);
     if (lastWatch) navigate(lastWatch.href);
   };
 
-  const miniCloseNow = () => {
-    const closeButton = miniButton(MINI.close);
+  const playerCloseNow = () => {
+    const closeButton = playerButton(MINI.close);
     if (closeButton) click(closeButton);
-    else miniVideo()?.pause();
-    if (ui) ui.mini.hidden = true;
+    else miniplayerVideo()?.pause();
+    if (ui) ui.player.hidden = true;
   };
 
   /* ===== chuyển giữa trang chi tiết / danh sách ===== */
@@ -1018,10 +1326,10 @@
     ui.feed.hidden = detail;
     ui.transcriptBtn.hidden = !detail;
     if (document.activeElement !== ui.search) ui.search.value = searchQuery();
+    startPlayer();   // thanh "đang phát" ở cả hai trang (playerSource() tự chọn nguồn)
 
     if (detail) {
       stopFeed();
-      stopMini();
       if (currentVideoId() === loadedVideoId) return renderPlaylist();
       return load();
     }
@@ -1034,7 +1342,6 @@
     result = '';
     showCopy(false);
     startFeed();
-    startMini();
   };
 
   const onNavigateStart = () => {
@@ -1060,16 +1367,25 @@
       runSearch(ui.search.value);
     } else if (inSearch || event.metaKey || event.ctrlKey || event.altKey) {
       // phím trong ô search / tổ hợp phím: để trình duyệt xử lý
+    } else if (/^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(event.key)) {
+      // phím cuộn: trình duyệt tự cuộn; panel chép lời ngừng tự theo đoạn đang nói
+      if (isWatchPage()) pauseFollow();
     } else if (event.key === '/') {
       event.preventDefault();
       ui.search.focus();
       ui.search.select();
-    } else if (event.shiftKey && (event.key === 'N' || event.key === 'P') && !ui.mini.hidden) {
+    } else if (event.shiftKey && (event.key === 'N' || event.key === 'P') && !ui.player.hidden) {
       event.preventDefault();
-      miniSkip(event.key === 'N' ? MINI.next : MINI.prev);
-    } else if ((event.key === 'k' || event.key === 'K') && !ui.mini.hidden) {
+      playerSkip(event.key === 'N' ? 1 : -1);
+    } else if ((event.key === 'k' || event.key === 'K') && !ui.player.hidden) {
       event.preventDefault();
-      miniToggle();
+      playerToggle();
+    } else if ((event.key === 'j' || event.key === 'l') && !ui.player.hidden) {
+      event.preventDefault();
+      playerSeekBy(event.key === 'j' ? -SEEK_STEP : SEEK_STEP);
+    } else if ((event.key === 'm' || event.key === 'M') && !ui.player.hidden) {
+      event.preventDefault();
+      playerMute();
     } else if (event.key === 't' || event.key === 'T') {
       event.preventDefault();
       toggleSettings();
@@ -1104,7 +1420,7 @@
     controller?.abort();
     controller = null;
     stopFeed();
-    stopMini();
+    stopPlayer();
     ui.fit.destroy();
     ui.cover.remove();
     ui = null;
