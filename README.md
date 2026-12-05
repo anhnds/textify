@@ -48,7 +48,12 @@ và chung một bộ theme / font / cỡ chữ.
 | `← lùi` / `⌂ trang chủ` | Quay lại / trang chủ YouTube |
 | Thanh search ở đáy, phím `/` để focus, `Enter` để tìm | Tìm trên YouTube, kết quả hiện ở trang danh sách |
 | `[c] chép lời` / phím `c` | Hiện / ẩn panel bản chép lời (bật lần đầu thì lấy bản chép lời) |
-| Thanh **đang phát** (trang danh sách, khi YouTube bật miniplayer) | `▶/⏸` hoặc phím `k`: phát/dừng; `⏮ ⏭` hoặc `SHIFT+p`/`SHIFT+n`: bài trước/tiếp (khi có playlist); click tiêu đề / `⤢ Mở`: về trang video; `✕`: tắt miniplayer |
+| Thanh **đang phát** (đáy trang, trên ô search) | `▶/⏸` hoặc phím `k`: phát/dừng; `⏮ ⏭` hoặc `SHIFT+p`/`SHIFT+n`: bài trước/tiếp (khi có playlist); `j`/`l`: lùi/tới 10s; click thanh tiến độ: tua tới đó; `m`: tắt/bật tiếng (🔇) |
+| Thanh đang phát, chỉ ở trang danh sách (khi YouTube bật miniplayer) | click tiêu đề / `⤢ Mở`: về trang video; `✕`: tắt miniplayer |
+
+- Thanh **đang phát** hiện ở trang chi tiết (`/watch`) khi video đã tải, kể cả lúc đang dừng; ở trang danh sách khi
+  YouTube bật miniplayer. Đang quảng cáo thì tiêu đề có nhãn `[QC]` (không tua được; không có nút bỏ qua — YouTube
+  chỉ nhận click thật trên nút Skip).
 
 - Nút **📋 Copy** nằm trong panel bản chép lời, chỉ hiện khi video có nút "Hiện bản chép lời". Không tự copy
   vào clipboard, chỉ copy khi bấm nút.
