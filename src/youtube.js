@@ -224,7 +224,17 @@
     C + ' .sc-transcript{flex:1;min-width:0;display:flex;flex-direction:column}',
     C + ' .sc-tbar{display:flex;align-items:center;gap:8px;padding:8px 16px 8px 24px;border-bottom:1px solid var(--border);color:var(--muted);font-size:.86em}',
     C + ' .sc-tbar span{flex:1}',
-    C + ' .sc-output{flex:1;min-width:0;overflow:auto;padding:16px 24px;white-space:pre-wrap;user-select:text}',
+    C + ' .sc-output{flex:1;min-width:0;overflow:auto;padding:16px 24px;white-space:pre-wrap;user-select:text;position:relative}',
+    // bản chép lời dạng từng đoạn (đồng bộ với trình phát)
+    C + ' .sc-output.is-segments{white-space:normal;padding:12px 16px}',
+    C + ' .sc-seg{display:flex;gap:12px;padding:3px 8px;border-radius:4px;cursor:pointer}',
+    C + ' .sc-seg:hover{background:var(--surface)}',
+    C + ' .sc-seg.is-active{background:color-mix(in srgb,var(--accent) 22%,var(--bg))}',
+    C + ' .sc-seg-time{flex:none;min-width:5ch;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}',
+    C + ' .sc-seg-text{flex:1;min-width:0}',
+    C + ' .sc-chap{margin:18px 8px 6px;color:var(--accent);font-weight:bold;cursor:pointer}',
+    C + ' .sc-chap:first-child{margin-top:4px}',
+    C + ' .sc-chap:hover{text-decoration:underline}',
     C + ' .sc-hint{display:none;flex:1;padding:16px 24px;color:var(--muted)}',
     C + ' .sc-list[hidden] ~ .sc-transcript[hidden] ~ .sc-hint{display:block}',
     C + ' .sc-head button.is-active{border-color:var(--accent);color:var(--accent)}',
@@ -568,8 +578,17 @@
     const transcript = createElement('div', { parent: detail, attributes: { class: 'sc-transcript' } });
     const tbar = createElement('div', { parent: transcript, attributes: { class: 'sc-tbar' } });
     createElement('span', { parent: tbar, text: 'Bản chép lời' });
+    const followBtn = button(tbar, '↓ theo dõi', { title: 'Cuộn theo đoạn đang nói', hidden: '' });
     const copyBtn = button(tbar, '📋 Copy', { hidden: '' });
     const output = createElement('div', { parent: transcript, attributes: { class: 'sc-output' } });
+    // Người dùng tự cuộn (bánh xe, vuốt, kéo thanh cuộn, phím) -> tạm ngừng theo đoạn đang nói.
+    // Không dựa vào sự kiện scroll: chính lớp phủ cũng cuộn panel khi theo dõi.
+    output.addEventListener('wheel', () => pauseFollow(), { passive: true });
+    output.addEventListener('touchmove', () => pauseFollow(), { passive: true });
+    output.addEventListener('pointerdown', event => { if (event.target === output) pauseFollow(); });
+    // phím cuộn: xử lý trong onKey (phím bị chặn ở window, không tới được output)
+    output.addEventListener('click', event => onSegmentClick(event));
+    followBtn.onclick = () => resumeFollow();
     createElement('div', { parent: detail, attributes: { class: 'sc-hint' }, text: 'Panel bản chép lời đang ẩn — bấm [c] chép lời (hoặc phím c) để hiện.' });
 
     // trang danh sách (mọi trang khác)
@@ -637,7 +656,7 @@
     });
 
     return {
-      cover, title, copyBtn, list, output, transcript, transcriptBtn,
+      cover, title, copyBtn, followBtn, list, output, transcript, transcriptBtn,
       detail, feed, feedHead, rows, feedStatus, moreBtn,
       search, settingsBtn, look, panel: look.panel, fit, more,
       player, playerBar, playerPlay, playerPrev, playerNext, playerInfo, playerTitle, playerMeta,
@@ -676,6 +695,7 @@
 
   const setStatus = message => {
     if (!ui) return;
+    clearSegments();
     ui.output.className = 'sc-output is-status';
     ui.output.textContent = message;
   };
@@ -847,7 +867,9 @@
 
     result = transcript.value;
     lastResult = result;
-    setResult(result);
+    const { segments } = readSegments();
+    if (segments.length) showSegments(segments);
+    else setResult(result);
     showCopy(true, true);
   };
 
@@ -872,6 +894,106 @@
     if (on && isWatchPage() && controller && pageReadyFor === loadedVideoId && transcriptFor !== loadedVideoId) {
       loadTranscript(controller.signal);
     }
+    if (on) resumeFollow();
+  };
+
+  /* ===== bản chép lời đồng bộ với trình phát =====
+   * Panel hiện từng đoạn (mốc + câu) và tiêu đề chương. Đoạn đang nói tự tính từ
+   * video.currentTime (không đọc class "đang nói" của YouTube: chỉ panel kiểu mới có), cập nhật
+   * trong vòng poll của thanh player. Click đoạn / chương -> tua (trừ khi đang bôi đen chữ).
+   * Tự cuộn theo đoạn đang nói; người dùng tự cuộn thì ngừng, [↓ theo dõi] để theo lại. */
+
+  let segments = [];        // đoạn đang hiện trong panel: [{ seconds, time, text, chapter }]
+  let segmentRows = [];     // phần tử của từng đoạn, cùng chỉ số với segments
+  let activeSegment = -1;
+  let following = true;
+
+  const clearSegments = () => {
+    segments = [];
+    segmentRows = [];
+    activeSegment = -1;
+    if (ui) ui.followBtn.hidden = true;
+  };
+
+  const showSegments = list => {
+    if (!ui) return;
+    clearSegments();
+    segments = list;
+    following = true;
+
+    const output = ui.output;
+    output.className = 'sc-output is-segments';
+    output.replaceChildren();
+    let chapter = '';
+    list.forEach((segment, index) => {
+      if (segment.chapter && segment.chapter !== chapter) {
+        chapter = segment.chapter;
+        createElement('div', { parent: output, attributes: { class: 'sc-chap', 'data-seg': String(index) }, text: chapter });
+      }
+      const row = createElement('div', { parent: output, attributes: { class: 'sc-seg', 'data-seg': String(index) } });
+      createElement('span', { parent: row, attributes: { class: 'sc-seg-time' }, text: segment.time });
+      createElement('span', { parent: row, attributes: { class: 'sc-seg-text' }, text: segment.text });
+      segmentRows.push(row);
+    });
+    output.scrollTop = 0;
+    syncTranscript();
+  };
+
+  // Đoạn cuối cùng có mốc <= t (mốc tăng dần; đoạn không parse được mốc thì bỏ qua)
+  const segmentAt = t => {
+    let found = -1;
+    for (let index = 0; index < segments.length; index++) {
+      const { seconds } = segments[index];
+      if (seconds == null) continue;
+      if (seconds > t) break;
+      found = index;
+    }
+    return found;
+  };
+
+  // Cuộn panel để đoạn đang nói nằm khoảng 1/3 từ trên xuống
+  const scrollToActive = () => {
+    const row = segmentRows[activeSegment];
+    if (!ui || !row) return;
+    ui.output.scrollTop = Math.max(0, row.offsetTop - ui.output.clientHeight / 3);
+  };
+
+  // Gọi từ updatePlayer (mỗi PLAYER_POLL) với source của thanh player
+  const syncTranscript = (source = playerSource()) => {
+    if (!ui || !segments.length || !transcriptOn || !source?.watch) return;
+    if (isAdShowing()) return;   // currentTime lúc này là của quảng cáo: giữ nguyên đoạn cũ
+
+    const index = segmentAt(source.video.currentTime);
+    if (index === activeSegment) return;
+    segmentRows[activeSegment]?.classList.remove('is-active');
+    activeSegment = index;
+    segmentRows[index]?.classList.add('is-active');
+    if (following) scrollToActive();
+  };
+
+  const pauseFollow = () => {
+    if (!ui || !following || !segments.length) return;
+    following = false;
+    ui.followBtn.hidden = false;
+  };
+
+  const resumeFollow = () => {
+    following = true;
+    if (!ui) return;
+    ui.followBtn.hidden = true;
+    scrollToActive();
+  };
+
+  // Click đoạn -> tua tới mốc của đoạn; click tiêu đề chương -> tua tới đoạn đầu chương.
+  // Đang bôi đen chữ (để copy một phần) thì không tua.
+  const onSegmentClick = event => {
+    const target = event.target.closest?.('[data-seg]');
+    if (!target || !ui?.output.contains(target)) return;
+    if (String(window.getSelection?.() || '').trim()) return;
+    const segment = segments[Number(target.dataset.seg)];
+    if (segment?.seconds == null) return;
+    playerSeekTo(segment.seconds);
+    resumeFollow();
   };
 
   /* ===== điều hướng ===== */
@@ -1120,6 +1242,7 @@
 
     ui.playerExpand.hidden = ui.playerClose.hidden = source.watch;
     ui.playerBar.style.width = (100 * video.currentTime / video.duration).toFixed(2) + '%';
+    syncTranscript(source);
   };
 
   const startPlayer = () => {
@@ -1244,6 +1367,9 @@
       runSearch(ui.search.value);
     } else if (inSearch || event.metaKey || event.ctrlKey || event.altKey) {
       // phím trong ô search / tổ hợp phím: để trình duyệt xử lý
+    } else if (/^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/.test(event.key)) {
+      // phím cuộn: trình duyệt tự cuộn; panel chép lời ngừng tự theo đoạn đang nói
+      if (isWatchPage()) pauseFollow();
     } else if (event.key === '/') {
       event.preventDefault();
       ui.search.focus();
