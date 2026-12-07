@@ -43,3 +43,7 @@ _Avoid_: Chốt, Save, Lưu (Lưu là lưu config người dùng tự gõ)
 **Thông tin trang** (PageInfo):
 Những gì Textify biết về riêng trang đang mở: loại trang (bài hay danh sách), tiêu đề, tác giả, ngày, breadcrumb, nhóm item của trang danh sách. Khác với C là cách đọc cả site. Không lưu, đọc lại mỗi khi đổi trang; người dùng chỉ sửa được loại trang.
 _Avoid_: metadata, page config
+
+**Chỉ mục điều hướng**:
+Danh sách link điều hướng của trang đang mở (menu, sidebar, footer, breadcrumb, trang trước / sau, bài liên quan), được dời ra khỏi nội dung để tìm bằng mode `>`. Gồm link nằm ngoài vùng đọc, cùng `nav` / `aside` / khối liên quan trong vùng đọc; không gồm link trong bài. Đọc lại mỗi khi đổi trang.
+_Avoid_: menu, sitemap, hide
