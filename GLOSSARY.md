@@ -21,8 +21,12 @@ Khung điều khiển quanh nội dung: thanh đầu, thanh đáy, phím tắt.
 _Avoid_: toolbar, chrome
 
 **Custom selector**:
-Selector người dùng đưa cho một phần tử của trang gốc (ô search, nút submit, link trang sau…) mà Textify không tự nhận ra, để Textify gắn phần tử đó vào UI của mình.
+Selector người dùng đưa cho một phần tử của trang gốc mà Textify không tự nhận ra hoặc nhận sai: phần tử điều khiển (ô search, nút submit, link trang sau…) để Textify gắn vào UI của mình, hoặc phần tử của vùng đọc (vùng bài, phần cần bỏ, item danh sách). Khi selector không còn khớp gì, Textify bỏ qua riêng trường đó và đoán như không có config.
 _Avoid_: override, rule
+
+**Picker**:
+Cách đưa **custom selector** bằng cách trỏ thẳng vào phần tử trên trang gốc thay vì gõ selector. Textify tự sinh selector và cho xem trước kết quả trước khi lưu.
+_Avoid_: inspector, chọn phần tử
 
 **C-auto**:
 Phần C Textify tự đọc từ những ghi chú trang để sẵn cho máy tìm kiếm (tên site, ô search, trang sau…), ưu tiên thấp nhất khi ghép config. Chỉ gồm điều đúng cho cả site; không gồm **Thông tin trang** và không gồm vùng đọc.
