@@ -1,0 +1,20 @@
+[
+ {"name": "hf-blog",
+  "pages": ["https://huggingface.co/blog", "https://huggingface.co/blog/allenai/dr-tulu2"],
+  "tries": ["https://huggingface.co/blog?search={q}", "https://huggingface.co/blog?q={q}", "https://huggingface.co/search/full-text?q={q}"]},
+ {"name": "mittr",
+  "pages": ["https://www.technologyreview.com/topic/artificial-intelligence/", "https://www.technologyreview.com/2026/10/19/1147095/ai-stranded-claude-virtual-desert-island-play/"],
+  "tries": ["https://www.technologyreview.com/?s={q}", "https://www.technologyreview.com/search/?s={q}"]},
+ {"name": "the-batch",
+  "pages": ["https://www.deeplearning.ai/the-batch/", "https://www.deeplearning.ai/the-batch/issue-379/", "https://www.deeplearning.ai/the-batch/search"],
+  "tries": ["https://www.deeplearning.ai/the-batch/search?q={q}", "https://www.deeplearning.ai/the-batch/search?s={q}", "https://www.deeplearning.ai/the-batch/?s={q}"]},
+ {"name": "infoq-wb",
+  "pages": ["https://web.archive.org/web/2026/https://www.infoq.com/", "https://web.archive.org/web/20261123223154/https://www.infoq.com/news/2026/01/aws-cloudwatch-unified-logs/"],
+  "tries": ["https://www.infoq.com/search.action?queryString={q}&page=1&searchOrder="]},
+ {"name": "github-blog",
+  "pages": ["https://github.blog/", "https://blog.github.com/security/vulnerability-research/private-vulnerability-reporting-is-reshaping-open-source-security-on-github/"],
+  "tries": ["https://github.blog/?s={q}", "https://blog.github.com/search/?q={q}"]},
+ {"name": "aws-news",
+  "pages": ["https://aws.amazon.com/blogs/aws/", "https://aws.amazon.com/blogs/aws/aws-helps-agents-do-more-with-your-data/"],
+  "tries": ["https://aws.amazon.com/blogs/aws/?s={q}", "https://aws.amazon.com/search/?searchQuery={q}", "https://aws.amazon.com/search/?searchQuery={q}&filters=((id:provider,value:(blogs)))"]}
+]
