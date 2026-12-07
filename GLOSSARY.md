@@ -47,3 +47,11 @@ _Avoid_: metadata, page config
 **Chỉ mục điều hướng**:
 Danh sách link điều hướng của trang đang mở (menu, sidebar, footer, breadcrumb, trang trước / sau, bài liên quan), được dời ra khỏi nội dung để tìm bằng mode `>`. Gồm link nằm ngoài vùng đọc, cùng `nav` / `aside` / khối liên quan trong vùng đọc; không gồm link trong bài. Đọc lại mỗi khi đổi trang.
 _Avoid_: menu, sitemap, hide
+
+**Bộ site mục tiêu**:
+Khoảng 20 site tin tức kỹ thuật tiếng Anh dùng để đo xem Textify có đạt hay không. Mỗi site đo hai trang: trang danh sách và một trang bài.
+_Avoid_: corpus (khi nói về bộ 35 trang cũ, chỉ dùng để đo độ phủ)
+
+**Site đạt**:
+Một site trong **Bộ site mục tiêu** mà cả hai trang đều đúng ở mọi tiêu chí áp dụng được: vùng đọc và tiêu đề đúng, trang danh sách hiện danh sách, `/` search được, `n` sang trang sau. Đạt **tự động** khi không cần custom selector; built-in config vẫn tính là tự động.
+_Avoid_: pass, xanh
