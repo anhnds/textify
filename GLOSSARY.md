@@ -41,5 +41,5 @@ Người dùng nhận một giá trị **C-auto** làm config của mình, để
 _Avoid_: Chốt, Save, Lưu (Lưu là lưu config người dùng tự gõ)
 
 **Thông tin trang** (PageInfo):
-Những gì Textify biết về riêng trang đang mở: loại trang (bài hay danh sách), tiêu đề, tác giả, ngày, breadcrumb. Khác với C là cách đọc cả site. Không lưu, đọc lại mỗi khi đổi trang; người dùng chỉ sửa được loại trang.
+Những gì Textify biết về riêng trang đang mở: loại trang (bài hay danh sách), tiêu đề, tác giả, ngày, breadcrumb, nhóm item của trang danh sách. Khác với C là cách đọc cả site. Không lưu, đọc lại mỗi khi đổi trang; người dùng chỉ sửa được loại trang.
 _Avoid_: metadata, page config
